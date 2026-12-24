@@ -17,6 +17,7 @@ buildscript {
         classpath("com.android.tools.build:gradle:9.1.1")
         classpath("com.github.recloudstream.gradle:com.lagradost.cloudstream3.gradle.gradle.plugin:-SNAPSHOT")
         classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.3.21")
+        classpath("org.jetbrains.kotlin:kotlin-serialization:2.3.21")
     }
 }
 
