@@ -92,7 +92,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterSectionEditingFragment() {
 
     override fun screenAction(): SettingsScreenAction = SettingsScreenAction(
         label = "Ripristina",
-        description = "Ripristina le sezioni della home",
+        description = "Ripristina le sezioni della Home",
         onInvoke = { resetHome() },
     )
 
@@ -149,7 +149,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterSectionEditingFragment() {
 
         content.addView(navigationRow(
             title = "Ordine delle sezioni",
-            summary = "Riordina le righe della Home e aggiungine da cataloghi o estensioni",
+            summary = "Riordina e aggiungi le righe della Home",
             icon = "⇅",
         ) { openScreen(StreamCenterBaseCatalogSettingsFragment(), "StreamCenterBaseCatalogSettings") })
 
@@ -230,10 +230,11 @@ class StreamCenterHomeSettingsFragment : StreamCenterSectionEditingFragment() {
                 parallelLabel.text = selected.label
             }
         }.view
-        val dependentRows = listOf(waitRow, parallelRow)
+        // L'attesa iniziale vale sia per la Home sia per le schede progressive: resta sempre attiva.
+        val dependentRows = listOf(parallelRow)
         val lazyRow = switchRow(
             title = "Home progressiva",
-            summary = "Apre subito la Home e riempie le righe man mano",
+            summary = "Mostra la Home e la riempie man mano",
             checked = StreamCenterPlugin.isLazyHomeEnabled(sharedPref),
             defaultChecked = StreamCenterPlugin.isLazyHomeEnabled(null),
             accent = COLOR_ACCENT,
@@ -244,7 +245,18 @@ class StreamCenterHomeSettingsFragment : StreamCenterSectionEditingFragment() {
             dependentRows.forEach { animateRowEnabledAppearance(it, enabled) }
         }
         if (!StreamCenterPlugin.isLazyHomeEnabled(sharedPref)) dependentRows.forEach { it.alpha = settingsRowDisabledAlpha }
-        return listOf(lazyRow) + dependentRows
+        val lazyResultRow = switchRow(
+            title = "Schede progressive",
+            summary = "Apre subito la scheda e la completa dopo",
+            checked = StreamCenterPlugin.isLazyResultEnabled(sharedPref),
+            defaultChecked = StreamCenterPlugin.isLazyResultEnabled(null),
+            accent = COLOR_ACCENT,
+            icon = "🗂",
+            fixedHeight = true,
+        ) { enabled ->
+            sharedPref?.edit { putBoolean(StreamCenterPlugin.PREF_LAZY_RESULT, enabled) }
+        }
+        return listOf(lazyRow, lazyResultRow, waitRow, parallelRow)
     }
 
     private fun lazyHomeWaitLabel(waitMs: Int): String = when (waitMs) {
@@ -2598,7 +2610,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterSectionEditingFragment() {
                 fallback = "🔌",
                 accent = COLOR_STREMIO,
                 contentDescription = "Icona di Stremio",
-                websiteUrl = STREMIO_WEBSITE_URL,
+                bundledLogo = "stremio",
                 size = CATALOG_ICON_SIZE_DP,
                 marginEnd = 12,
             ),
@@ -2807,7 +2819,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterSectionEditingFragment() {
                         if (available) {
                             sectionSwitch.isChecked = !sectionSwitch.isChecked
                         } else if (section.requiresTmdbApiKey) {
-                            saveToast("Serve la chiave TMDB personale: il sito non mostra più questa lista")
+                            saveToast("Serve la chiave API TMDB: aggiungila in Fonti › TMDB")
                         } else {
                             saveToast("Collega l'account ${trackingService?.title ?: catalog.title} in CloudStream")
                         }

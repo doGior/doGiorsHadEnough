@@ -7,6 +7,8 @@ import it.dogior.hadEnough.tmdb.TmdbApiDetails
 import it.dogior.hadEnough.tmdb.TmdbApiEpisode
 import it.dogior.hadEnough.tmdb.TmdbApiMapping
 import it.dogior.hadEnough.tmdb.TmdbApiSeason
+import it.dogior.hadEnough.util.runCatchingCancellable
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 internal data class TmdbApiMedia(
@@ -85,6 +87,17 @@ internal suspend fun StreamCenter.fetchTmdbApiMedia(
 internal suspend fun StreamCenter.fetchTmdbApiSeasons(tmdbId: Int): List<TmdbApiSeason>? {
     val json = StreamCenterTmdbApiClient.get("tv/$tmdbId") ?: return null
     return TmdbApiMapping.details(json, isTv = true).seasons
+}
+
+/** Scarica in anticipo le stagioni che la scheda chiederà alla fine: le richieste uguali vengono unite. */
+internal fun StreamCenter.prefetchTmdbApiSeasons(tmdbId: Int) {
+    backgroundScope.launch {
+        runCatchingCancellable {
+            fetchTmdbApiSeasons(tmdbId).orEmpty().forEach { season ->
+                launch { runCatchingCancellable { fetchTmdbApiSeason(tmdbId, season.number) } }
+            }
+        }
+    }
 }
 
 internal suspend fun StreamCenter.fetchTmdbApiSeason(tmdbId: Int, season: Int, isAnime: Boolean = false): JSONObject? =

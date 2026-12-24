@@ -43,7 +43,7 @@ internal object StreamCenterLocalSyncNotifier {
                 manager.createNotificationChannel(
                     NotificationChannel(
                         CHANNEL_ID,
-                        "Sync Locale",
+                        "Sync tra dispositivi",
                         NotificationManager.IMPORTANCE_DEFAULT,
                     ).apply {
                         description = "Notifiche della sincronizzazione locale automatica"

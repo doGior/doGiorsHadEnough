@@ -18,6 +18,7 @@ import it.dogior.hadEnough.cache.CacheStats
 import it.dogior.hadEnough.cache.CachedMediaEntry
 import it.dogior.hadEnough.cache.CachedMediaSummary
 import it.dogior.hadEnough.cache.StreamCenterMediaCache
+import it.dogior.hadEnough.util.ItalianDates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -186,9 +187,9 @@ class StreamCenterCacheArchiveSettingsFragment : StreamCenterBaseSettingsFragmen
             else -> listOfNotNull(
                 usage,
                 when (expiringSoon) {
-                    0 -> "Nessuna scade entro domani"
-                    1 -> "1 scade entro domani"
-                    else -> "$expiringSoon scadono entro domani"
+                    0 -> "Nessuna scheda scade nelle prossime 24 ore"
+                    1 -> "1 scheda scade nelle prossime 24 ore"
+                    else -> "$expiringSoon schede scadono nelle prossime 24 ore"
                 },
             ).joinToString("\n")
         }
@@ -273,20 +274,16 @@ class StreamCenterCacheArchiveSettingsFragment : StreamCenterBaseSettingsFragmen
         add(typeLabel(summary.type, summary.animeMovie))
         summary.year?.let { add(it.toString()) }
         if (hasEpisodes(summary)) add(if (summary.episodeCount == 1) "1 episodio" else "${summary.episodeCount} episodi")
-    }.joinToString(", ")
+    }.joinToString(" · ")
 
     private fun expiryLine(summary: CachedMediaSummary, now: Long): String {
         val size = context?.let { Formatter.formatShortFileSize(it, summary.sizeBytes) }
-        val expiry = if (summary.expiresAtMillis <= now) "Scaduta" else "Scade ${expiryDate(summary.expiresAtMillis)}"
-        return listOfNotNull(expiry, size).joinToString(", ")
-    }
-
-    private fun expiryDate(millis: Long): String {
-        val remaining = millis - System.currentTimeMillis()
-        return when {
-            remaining < DAY_MS -> "alle " + SimpleDateFormat("HH:mm", Locale.ITALY).format(Date(millis))
-            else -> "il " + SimpleDateFormat("d MMM", Locale.ITALY).format(Date(millis))
+        val expiry = if (summary.expiresAtMillis <= now) {
+            "Scaduta"
+        } else {
+            "Scade ${ItalianDates.futureMoment(summary.expiresAtMillis, now)}"
         }
+        return listOfNotNull(expiry, size).joinToString(" · ")
     }
 
     private fun hasEpisodes(summary: CachedMediaSummary): Boolean =
@@ -364,7 +361,7 @@ class StreamCenterCacheArchiveSettingsFragment : StreamCenterBaseSettingsFragmen
     private fun detailText(ctx: Context, summary: CachedMediaSummary, entry: CachedMediaEntry?): String {
         if (entry == null) {
             return "Contenuto non leggibile.\n\n" +
-                "Salvata il: ${dateLabel(summary.cachedAtMillis)}\n" +
+                "Salvata: ${dateLabel(summary.cachedAtMillis)}\n" +
                 "Scadenza: ${dateLabel(summary.expiresAtMillis)}\n" +
                 "Dimensione: ${Formatter.formatFileSize(ctx, summary.sizeBytes)}"
         }
@@ -446,7 +443,7 @@ class StreamCenterCacheArchiveSettingsFragment : StreamCenterBaseSettingsFragmen
             }
 
             appendLine()
-            appendLine("Salvata il: ${dateLabel(entry.cachedAtMillis)}")
+            appendLine("Salvata: ${dateLabel(entry.cachedAtMillis)}")
             appendLine("Scadenza: ${dateLabel(entry.expiresAtMillis)}")
             append("Dimensione: ${Formatter.formatFileSize(ctx, summary.sizeBytes)}")
         }
@@ -473,6 +470,6 @@ class StreamCenterCacheArchiveSettingsFragment : StreamCenterBaseSettingsFragmen
 
     private fun dateLabel(millis: Long): String {
         if (millis <= 0L) return "Sconosciuta"
-        return SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault()).format(Date(millis))
+        return SimpleDateFormat("d MMM yyyy, HH:mm", Locale.ITALY).format(Date(millis))
     }
 }

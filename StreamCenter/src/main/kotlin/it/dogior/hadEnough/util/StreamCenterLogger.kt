@@ -361,6 +361,29 @@ object StreamCenterLogger {
         }
     }
 
+    fun clearLogs(context: Context): Int {
+        synchronized(lock) {
+            applicationContext = context.applicationContext
+            val directory = logDirectory(context)
+            val files = logFiles(directory)
+            val removed = files.count { file -> runCatching { file.delete() }.getOrDefault(false) }
+            val currentPath = activeSession?.file?.absolutePath
+            if (currentPath != null && files.any { it.absolutePath == currentPath }) {
+                activeSession = null
+                writingEnabled = false
+            }
+            if (isEnabled(activePreferences)) {
+                appendMenuLocked(
+                    action = "Log svuotati dall'utente",
+                    metadata = mapOf("sessioni_eliminate" to removed),
+                    level = Level.INFO,
+                    throwable = null,
+                )
+            }
+            return removed
+        }
+    }
+
     private fun findLogFile(context: Context, logId: String): File? {
         return logDirectory(context)
             .listFiles { candidate ->

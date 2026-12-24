@@ -426,7 +426,7 @@ class StreamCenterInterfaceSettingsFragment : StreamCenterBaseSettingsFragment()
 
     private fun performanceRow(): View = switchRow(
         title = "Modalità Prestazioni",
-        summary = "Spegne tutti gli effetti e limita i metadati",
+        summary = "Meno effetti e dati, prima fonte utile",
         checked = StreamCenterPlugin.isPerformanceModeEnabled(sharedPref),
         defaultChecked = StreamCenterPlugin.isPerformanceModeEnabled(null),
         accent = COLOR_ACCENT,

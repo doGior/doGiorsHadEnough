@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import com.lagradost.cloudstream3.ShowStatus
 import com.lagradost.cloudstream3.app
 import it.dogior.hadEnough.StreamCenterPlugin
+import it.dogior.hadEnough.cache.ExpiringCache
 import it.dogior.hadEnough.model.StreamCenterMetadata
 import it.dogior.hadEnough.model.StreamingCommunityEpisode
 import it.dogior.hadEnough.model.StreamingCommunityEpisodeDetails
@@ -12,11 +13,18 @@ import it.dogior.hadEnough.model.StreamingCommunitySeason
 import it.dogior.hadEnough.model.StreamingCommunityTitle
 import it.dogior.hadEnough.util.cleanText
 import it.dogior.hadEnough.util.cleanMetadataEpisodeTitle
+import it.dogior.hadEnough.util.mapChunkedParallel
 import it.dogior.hadEnough.util.parseMetadataDate
 import it.dogior.hadEnough.util.optNullableInt
 import it.dogior.hadEnough.util.optNullableString
+import it.dogior.hadEnough.util.runCatchingCancellable
 import it.dogior.hadEnough.util.StreamCenterLogger
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.jsoup.Jsoup
 import org.jsoup.parser.Parser
 import org.json.JSONArray
@@ -34,17 +42,28 @@ internal class StreamingCommunityClient(
     private val defaultHeaders: Map<String, String>,
     private val ensureDomain: suspend () -> Unit,
 ) {
-    private var inertiaVersion = ""
-    private var xsrfToken = ""
+    /** Immutabile: più richieste insieme possono usarla mentre un'altra la rinnova. */
+    private class Session(val cookie: String, val xsrfToken: String, val inertiaVersion: String) {
+        val isUsable = cookie.isNotBlank() && inertiaVersion.isNotBlank()
+        val headers: Map<String, String> = buildMap {
+            put("Cookie", cookie)
+            put("X-Inertia", true.toString())
+            put("X-Inertia-Version", inertiaVersion)
+            put("X-Requested-With", "XMLHttpRequest")
+            if (xsrfToken.isNotBlank()) put("X-XSRF-TOKEN", xsrfToken)
+        }
+    }
+
+    private val emptySession = Session(cookie = "", xsrfToken = "", inertiaVersion = "")
+
+    @Volatile
+    private var session = emptySession
+    private val sessionMutex = Mutex()
     private var lastForcedRefreshMs = 0L
+    private val recentPageProps = ExpiringCache<String, JSONObject>(maxEntries = 4, ttlMillis = RECENT_PAGE_TTL_MS)
+    private val recentTitleProps = ExpiringCache<String, JSONObject>(maxEntries = 4, ttlMillis = RECENT_PAGE_TTL_MS)
     private val pagePropsLock = Any()
     private val pagePropsInFlight = HashMap<String, CompletableDeferred<JSONObject?>>()
-    private val sessionHeaders = mutableMapOf(
-        "Cookie" to "",
-        "X-Inertia" to true.toString(),
-        "X-Inertia-Version" to "",
-        "X-Requested-With" to "XMLHttpRequest",
-    )
 
     private fun log(action: String, details: Map<String, Any?> = emptyMap()) {
         StreamCenterLogger.logMetadata(
@@ -77,6 +96,7 @@ internal class StreamingCommunityClient(
     }
 
     suspend fun fetchPageProps(pageUrl: String): JSONObject? {
+        recentPageProps[pageUrl]?.let { return it }
         var owned: CompletableDeferred<JSONObject?>? = null
         val pending: CompletableDeferred<JSONObject?>? = synchronized(pagePropsLock) {
             val existing = pagePropsInFlight[pageUrl]
@@ -95,6 +115,8 @@ internal class StreamingCommunityClient(
         var props: JSONObject? = null
         try {
             props = requestPageProps(pageUrl)
+            // Le pagine senza filtri contengono più righe della Home, che possono partire in momenti diversi.
+            if ('?' !in pageUrl) props?.let { recentPageProps.put(pageUrl, it) }
         } finally {
             synchronized(pagePropsLock) { pagePropsInFlight.remove(pageUrl) }
             ownedDeferred.complete(props)
@@ -146,8 +168,10 @@ internal class StreamingCommunityClient(
                 "tmdb_disponibile" to (expectedTmdbId != null),
             ),
         )
-        val searchCandidates = titleCandidates
-            .flatMap { query -> search(query) }
+        val searchCandidates = coroutineScope {
+            titleCandidates.map { query -> async { search(query) } }.awaitAll()
+        }
+            .flatten()
             .filter { it.type == expectedType }
             .distinctBy { it.id }
         log(
@@ -156,22 +180,22 @@ internal class StreamingCommunityClient(
         )
 
         var fallback: StreamingCommunityTitle? = null
-        for ((index, candidate) in searchCandidates.take(DETAIL_CANDIDATE_LIMIT).withIndex()) {
-            log(
-                "Dettaglio candidato verificato",
-                mapOf(
-                    "indice_candidato" to (index + 1),
-                    "identificativo_candidato" to candidate.id,
-                ),
-            )
-            val detail = fetchTitleDetail(candidate) ?: continue
-            if (expectedTmdbId != null && detail.tmdbId == expectedTmdbId) {
-                log("Titolo corrispondente tramite TMDB")
-                return detail
+        // Quasi sempre basta il primo candidato: gli altri si controllano a gruppi, nello stesso ordine.
+        val candidates = searchCandidates.take(DETAIL_CANDIDATE_LIMIT)
+        for (group in listOf(candidates.take(1)) + candidates.drop(1).chunked(PARALLEL_REQUESTS)) {
+            val details = group.mapChunkedParallel(PARALLEL_REQUESTS) { candidate ->
+                log("Dettaglio candidato verificato", mapOf("identificativo_candidato" to candidate.id))
+                fetchTitleDetail(candidate)
             }
-            if (fallback == null && detail.matchesFallback(metadata, expectedType)) {
-                fallback = detail
-                warning("Fallback titolo disponibile: corrispondenza nome e anno")
+            for (detail in details) {
+                if (expectedTmdbId != null && detail.tmdbId == expectedTmdbId) {
+                    log("Titolo corrispondente tramite TMDB")
+                    return detail
+                }
+                if (fallback == null && detail.matchesFallback(metadata, expectedType)) {
+                    fallback = detail
+                    warning("Fallback titolo disponibile: corrispondenza nome e anno")
+                }
             }
         }
         return if (expectedTmdbId == null) {
@@ -221,13 +245,12 @@ internal class StreamingCommunityClient(
                 "stagioni_disponibili" to title.seasons.size,
             ),
         )
-        val episodes = linkedMapOf<Pair<Int, Int>, StreamingCommunityEpisodeDetails>()
-        for (season in title.seasons) {
+        val seasons = title.seasons.mapChunkedParallel(PARALLEL_REQUESTS) { season ->
             val hasMetadata = season.episodes.any {
                 it.name != null || it.plot != null || it.runtime != null || it.airDate != null ||
                     it.score != null || it.posterFilename != null
             }
-            val seasonWithEpisodes = if (season.episodes.isNotEmpty() && (!includeMetadata || hasMetadata)) {
+            if (season.episodes.isNotEmpty() && (!includeMetadata || hasMetadata)) {
                 season
             } else {
                 log(
@@ -236,6 +259,9 @@ internal class StreamingCommunityClient(
                 )
                 fetchSeason(title, season.number) ?: season
             }
+        }
+        val episodes = linkedMapOf<Pair<Int, Int>, StreamingCommunityEpisodeDetails>()
+        for (seasonWithEpisodes in seasons) {
             seasonWithEpisodes.episodes.forEach { episode ->
                 val playback = StreamingCommunityPlaybackData(
                     iframeUrl = "${mainUrl()}/iframe/${title.id}?episode_id=${episode.id}&canPlayFHD=1",
@@ -283,7 +309,9 @@ internal class StreamingCommunityClient(
     fun resetSession() {
         sharedPref?.edit()?.remove(STREAMING_COMMUNITY_SESSION_PREF)?.apply()
         lastForcedRefreshMs = 0L
-        applySession(cookie = "", xsrfToken = "", inertiaVersion = "")
+        session = emptySession
+        recentPageProps.clear()
+        recentTitleProps.clear()
         log("Sessione provider reimpostata")
     }
 
@@ -305,22 +333,13 @@ internal class StreamingCommunityClient(
 
     suspend fun fetchTitleDetail(title: StreamingCommunityTitle): StreamingCommunityTitle? {
         log("Dettaglio titolo avviato", mapOf("identificativo_titolo" to title.id))
-        fetchTitleDetailAttempt(title)?.let {
+        val used = currentSession("dettaglio titolo")
+        used?.let { fetchTitleDetailAttempt(title, it) }?.let {
             log("Dettaglio titolo completato al primo tentativo")
             return it
         }
-        if (!shouldForceRefresh()) {
-            warning("Retry dettaglio titolo non eseguito: aggiornamento recente")
-            return title
-        }
-        log("Retry dettaglio titolo avviato: aggiornamento sessione")
-        if (runCatching { ensureHeaders(forceRefresh = true) }.onFailure {
-                warning("Aggiornamento sessione per retry non riuscito", error = it)
-            }.isFailure
-        ) {
-            return title
-        }
-        return (fetchTitleDetailAttempt(title) ?: title).also {
+        val renewed = renewedSession(used, "dettaglio titolo") ?: return title
+        return (fetchTitleDetailAttempt(title, renewed) ?: title).also {
             log("Retry dettaglio titolo completato")
         }
     }
@@ -333,28 +352,22 @@ internal class StreamingCommunityClient(
             "Recupero correlati avviato",
             mapOf("identificativo_titolo" to title.id),
         )
-        fetchRelatedTitlesAttempt(title, limit)?.let { relatedTitles ->
+        val used = currentSession("correlati")
+        used?.let { fetchRelatedTitlesAttempt(title, limit, it) }?.let { relatedTitles ->
             log("Recupero correlati completato", mapOf("correlati_estratti" to relatedTitles.size))
             return relatedTitles
         }
-        if (!shouldForceRefresh()) {
-            warning("Retry correlati non eseguito: aggiornamento recente")
-            return emptyList()
-        }
-        log("Retry correlati avviato: aggiornamento sessione")
-        if (runCatching { ensureHeaders(forceRefresh = true) }.onFailure {
-                warning("Aggiornamento sessione per retry correlati non riuscito", error = it)
-            }.isFailure
-        ) {
-            return emptyList()
-        }
-        return fetchRelatedTitlesAttempt(title, limit).orEmpty().also { relatedTitles ->
+        val renewed = renewedSession(used, "correlati") ?: return emptyList()
+        return fetchRelatedTitlesAttempt(title, limit, renewed).orEmpty().also { relatedTitles ->
             log("Retry correlati completato", mapOf("correlati_estratti" to relatedTitles.size))
         }
     }
 
-    private suspend fun fetchTitleDetailAttempt(title: StreamingCommunityTitle): StreamingCommunityTitle? {
-        val props = fetchTitlePropsAttempt(title) ?: return null
+    private suspend fun fetchTitleDetailAttempt(
+        title: StreamingCommunityTitle,
+        session: Session,
+    ): StreamingCommunityTitle? {
+        val props = fetchTitlePropsAttempt(title, session) ?: return null
         return props.optJSONObject("title")?.toTitle()?.let { resolvedTitle ->
             val loadedSeason = props.optJSONObject("loadedSeason")?.toSeason()
             if (loadedSeason == null) {
@@ -368,8 +381,9 @@ internal class StreamingCommunityClient(
     private suspend fun fetchRelatedTitlesAttempt(
         title: StreamingCommunityTitle,
         limit: Int,
+        session: Session,
     ): List<StreamingCommunityTitle>? {
-        val props = fetchTitlePropsAttempt(title) ?: return null
+        val props = fetchTitlePropsAttempt(title, session) ?: return null
         val relatedTitles = props.optJSONArray("sliders")
             ?.firstObject { it.optNullableString("name") == "related" }
             ?.optJSONArray("titles")
@@ -382,23 +396,21 @@ internal class StreamingCommunityClient(
         }.filterNot { it.id == title.id }
     }
 
-    private suspend fun fetchTitlePropsAttempt(title: StreamingCommunityTitle): JSONObject? {
-        runCatching { ensureHeaders() }.getOrElse {
-            warning("Sessione per dettaglio titolo non disponibile", error = it)
-            return null
-        }
-        val text = runCatching {
-            app.get(
-                "${mainUrl()}/titles/${title.id}-${title.slug}",
-                headers = sessionHeaders,
-            ).body.string()
+    private suspend fun fetchTitlePropsAttempt(title: StreamingCommunityTitle, session: Session): JSONObject? {
+        val url = "${mainUrl()}/titles/${title.id}-${title.slug}"
+        // La stessa pagina contiene sia i dettagli sia i titoli correlati.
+        recentTitleProps[url]?.let { return it }
+        val text = runCatchingCancellable {
+            app.get(url, headers = session.headers).body.string()
         }.onFailure {
             warning("Richiesta dettaglio titolo non riuscita", error = it)
         }.getOrNull() ?: return null
 
         return runCatching {
             val json = JSONObject(extractPageJson(text) ?: text)
-            json.optJSONObject("props") ?: json
+            (json.optJSONObject("props") ?: json).also { props ->
+                if (props.optJSONObject("title") != null) recentTitleProps.put(url, props)
+            }
         }.onFailure {
             warning("Parsing dettaglio titolo non riuscito", error = it)
         }.getOrNull()
@@ -408,29 +420,13 @@ internal class StreamingCommunityClient(
         title: StreamingCommunityTitle,
         seasonNumber: Int,
     ): StreamingCommunitySeason? {
-        fetchSeasonAttempt(title, seasonNumber)?.let {
+        val used = currentSession("dettaglio stagione")
+        used?.let { fetchSeasonAttempt(title, seasonNumber, it) }?.let {
             log("Dettaglio stagione completato al primo tentativo", mapOf("numero_stagione" to seasonNumber))
             return it
         }
-        if (!shouldForceRefresh()) {
-            warning(
-                "Retry dettaglio stagione non eseguito: aggiornamento recente",
-                mapOf("numero_stagione" to seasonNumber),
-            )
-            return null
-        }
-        log("Retry dettaglio stagione avviato", mapOf("numero_stagione" to seasonNumber))
-        if (runCatching { ensureHeaders(forceRefresh = true) }.onFailure {
-                warning(
-                    "Aggiornamento sessione per retry stagione non riuscito",
-                    mapOf("numero_stagione" to seasonNumber),
-                    it,
-                )
-            }.isFailure
-        ) {
-            return null
-        }
-        return fetchSeasonAttempt(title, seasonNumber).also {
+        val renewed = renewedSession(used, "dettaglio stagione") ?: return null
+        return fetchSeasonAttempt(title, seasonNumber, renewed).also {
             log(
                 "Retry dettaglio stagione completato",
                 mapOf(
@@ -444,19 +440,12 @@ internal class StreamingCommunityClient(
     private suspend fun fetchSeasonAttempt(
         title: StreamingCommunityTitle,
         seasonNumber: Int,
+        session: Session,
     ): StreamingCommunitySeason? {
-        runCatching { ensureHeaders() }.getOrElse {
-            warning(
-                "Sessione per dettaglio stagione non disponibile",
-                mapOf("numero_stagione" to seasonNumber),
-                it,
-            )
-            return null
-        }
-        val text = runCatching {
+        val text = runCatchingCancellable {
             app.get(
                 "${mainUrl()}/titles/${title.id}-${title.slug}/season-$seasonNumber",
-                headers = sessionHeaders,
+                headers = session.headers,
             ).body.string()
         }.onFailure {
             warning(
@@ -478,7 +467,35 @@ internal class StreamingCommunityClient(
         }.getOrNull()
     }
 
-    @Synchronized
+    private suspend fun currentSession(purpose: String): Session? = runCatchingCancellable {
+        ensureDomain()
+        session.takeIf { it.isUsable } ?: sessionMutex.withLock {
+            session.takeIf { it.isUsable } ?: restoreSession() ?: requestSession()
+        }
+    }.onFailure {
+        warning("Sessione non disponibile", mapOf("operazione" to purpose), it)
+    }.getOrNull()
+
+    /**
+     * Sessione con cui riprovare dopo un errore. Le richieste fallite insieme aspettano un solo rinnovo;
+     * null se un rinnovo recente non è bastato.
+     */
+    private suspend fun renewedSession(failed: Session?, purpose: String): Session? = sessionMutex.withLock {
+        val current = session
+        if (current !== failed && current.isUsable) return@withLock current
+        if (!shouldForceRefresh()) {
+            warning("Nuovo tentativo non eseguito: sessione aggiornata di recente", mapOf("operazione" to purpose))
+            return@withLock null
+        }
+        log("Nuovo tentativo: aggiornamento sessione", mapOf("operazione" to purpose))
+        runCatchingCancellable {
+            ensureDomain()
+            requestSession()
+        }.onFailure {
+            warning("Aggiornamento sessione non riuscito", mapOf("operazione" to purpose), it)
+        }.getOrNull()
+    }
+
     private fun shouldForceRefresh(): Boolean {
         val now = System.currentTimeMillis()
         if (now - lastForcedRefreshMs < FORCE_REFRESH_INTERVAL_MS) return false
@@ -486,11 +503,7 @@ internal class StreamingCommunityClient(
         return true
     }
 
-    private suspend fun ensureHeaders(forceRefresh: Boolean = false) {
-        ensureDomain()
-        if (hasSessionHeaders() && !forceRefresh) return
-        if (!forceRefresh && restoreSession()) return
-
+    private suspend fun requestSession(): Session {
         val response = app.get("${mainUrl()}/archive")
         val cookieJar = linkedMapOf<String, String>()
         response.cookies.forEach { cookieJar[it.key] = it.value }
@@ -503,7 +516,7 @@ internal class StreamingCommunityClient(
         )
         csrfResponse.cookies.forEach { cookieJar[it.key] = it.value }
 
-        applySession(
+        val created = Session(
             cookie = cookieJar.entries.joinToString("; ") { "${it.key}=${it.value}" },
             xsrfToken = cookieJar["XSRF-TOKEN"]
                 ?.let { URLDecoder.decode(it, StandardCharsets.UTF_8.name()) }
@@ -514,41 +527,27 @@ internal class StreamingCommunityClient(
                 .substringAfter("\"version\":\"")
                 .substringBefore("\""),
         )
-        persistSession()
+        session = created
+        persistSession(created)
+        return created
     }
 
-    private fun hasSessionHeaders(): Boolean {
-        return sessionHeaders["Cookie"].orEmpty().isNotBlank() && inertiaVersion.isNotBlank()
+    private fun restoreSession(): Session? {
+        val json = readSessionPayload() ?: return null
+        return Session(
+            cookie = json.optString("cookie"),
+            xsrfToken = json.optString("xsrfToken"),
+            inertiaVersion = json.optString("inertiaVersion"),
+        ).takeIf { it.isUsable }?.also { session = it }
     }
 
-    private fun applySession(cookie: String, xsrfToken: String, inertiaVersion: String) {
-        sessionHeaders["Cookie"] = cookie
-        this.xsrfToken = xsrfToken
-        this.inertiaVersion = inertiaVersion
-        sessionHeaders["X-Inertia-Version"] = inertiaVersion
-        if (xsrfToken.isNotBlank()) {
-            sessionHeaders["X-XSRF-TOKEN"] = xsrfToken
-        } else {
-            sessionHeaders.remove("X-XSRF-TOKEN")
-        }
-    }
-
-    private fun restoreSession(): Boolean {
-        val json = readSessionPayload() ?: return false
-        val cookie = json.optString("cookie")
-        val storedVersion = json.optString("inertiaVersion")
-        if (cookie.isBlank() || storedVersion.isBlank()) return false
-        applySession(cookie, json.optString("xsrfToken"), storedVersion)
-        return true
-    }
-
-    private fun persistSession() {
+    private fun persistSession(saved: Session) {
         if (StreamCenterPlugin.completeResetInProgress) return
-        if (!hasSessionHeaders()) return
+        if (!saved.isUsable) return
         val payload = JSONObject()
-            .put("cookie", sessionHeaders["Cookie"].orEmpty())
-            .put("xsrfToken", xsrfToken)
-            .put("inertiaVersion", inertiaVersion)
+            .put("cookie", saved.cookie)
+            .put("xsrfToken", saved.xsrfToken)
+            .put("inertiaVersion", saved.inertiaVersion)
             .put("expiresAt", System.currentTimeMillis() + SESSION_TTL_MS)
         sharedPref?.edit()?.putString(STREAMING_COMMUNITY_SESSION_PREF, payload.toString())?.apply()
     }
@@ -698,5 +697,7 @@ internal class StreamingCommunityClient(
         const val SESSION_TTL_MS = 24L * 60L * 60L * 1000L
         const val FORCE_REFRESH_INTERVAL_MS = 60_000L
         const val DETAIL_CANDIDATE_LIMIT = 8
+        const val PARALLEL_REQUESTS = 4
+        const val RECENT_PAGE_TTL_MS = 60_000L
     }
 }

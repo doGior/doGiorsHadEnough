@@ -26,8 +26,6 @@ import it.dogior.hadEnough.tracking.ManualTrackingService
 import it.dogior.hadEnough.tracking.StreamCenterTrackingOverrides
 import it.dogior.hadEnough.tracking.TrackingIdOverride
 import java.text.Normalizer
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 private class TrackingChipFlowLayout(context: Context, private val spacing: Int) : ViewGroup(context) {
@@ -807,7 +805,7 @@ class StreamCenterTrackingIdsSettingsFragment : StreamCenterBaseSettingsFragment
     private fun idChip(value: String, color: String, filled: Boolean = false): TextView {
         return TextView(requireContext()).apply {
             text = value
-            textSize = 10.5f
+            textSize = 11f
             typeface = if (filled) Typeface.DEFAULT_BOLD else Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             setTextColor(Color.parseColor(if (filled) COLOR_TEXT else tint(color, "E0")))
             gravity = Gravity.CENTER
@@ -857,7 +855,7 @@ class StreamCenterTrackingIdsSettingsFragment : StreamCenterBaseSettingsFragment
             hours < 24L -> if (hours == 1L) "1 ora fa" else "$hours ore fa"
             days == 1L -> "ieri"
             days < 7L -> "$days giorni fa"
-            else -> "il " + SimpleDateFormat("dd/MM/yyyy", Locale.ITALY).format(Date(timestamp))
+            else -> it.dogior.hadEnough.util.ItalianDates.numericDate(timestamp)
         }
     }
 

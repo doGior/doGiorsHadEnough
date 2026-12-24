@@ -287,7 +287,7 @@ class StreamCenterWatchingSettingsFragment : StreamCenterBaseSettingsFragment() 
             0 -> "oggi"
             1 -> "domani"
             in 2..6 -> SimpleDateFormat("EEEE", Locale.ITALY).format(Date(millis))
-            else -> "il " + SimpleDateFormat("d MMM", Locale.ITALY).format(Date(millis))
+            else -> it.dogior.hadEnough.util.ItalianDates.dayMonth(millis, abbreviatedMonth = true)
         }
     }
 

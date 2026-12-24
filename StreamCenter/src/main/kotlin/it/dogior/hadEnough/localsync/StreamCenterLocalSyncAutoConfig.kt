@@ -10,6 +10,7 @@ internal enum class StreamCenterLocalSyncCategory(
     LIBRARY("library", "Libreria e progressi"),
     CLOUDSTREAM_CONFIG("cloudstream", "Configurazione CloudStream"),
     STREAMCENTER_CONFIG("streamcenter", "Configurazione StreamCenter"),
+    ACCOUNTS("accounts", "Account collegati e chiave TMDB"),
     ;
 
     companion object {

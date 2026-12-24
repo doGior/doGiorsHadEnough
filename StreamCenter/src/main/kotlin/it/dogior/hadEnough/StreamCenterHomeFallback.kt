@@ -1,5 +1,6 @@
 package it.dogior.hadEnough
 
+import it.dogior.hadEnough.tmdb.StreamCenterTmdbAccess
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
@@ -70,7 +71,7 @@ internal suspend fun StreamCenter.fallbackHomePage(
                     url = markAnilistUrl(anilistId, parseQueryParams(card.url)[animeMalParam]?.toIntOrNull()),
                 )
             }, hasNext)
-        } ?: tmdbHomeFallbacks[data]?.let { sectionKey ->
+        } ?: tmdbHomeFallbacks[data]?.takeIf { StreamCenterTmdbAccess.isEnabled(sharedPref) }?.let { sectionKey ->
             val section = catalogSection("tmdb", sectionKey) ?: return@let StreamCenterCatalogPage(emptyList(), false)
             tmdbCatalog.section(this, section, page, showScore)
         } ?: StreamCenterCatalogPage(emptyList(), false)

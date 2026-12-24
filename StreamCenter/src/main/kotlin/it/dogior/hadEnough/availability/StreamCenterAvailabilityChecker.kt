@@ -1,5 +1,8 @@
 package it.dogior.hadEnough.availability
 
+import it.dogior.hadEnough.tmdb.StreamCenterTmdbApiClient
+import it.dogior.hadEnough.tmdb.StreamCenterTmdbAccess
+import it.dogior.hadEnough.tmdb.StreamCenterTmdbCredential
 import android.content.SharedPreferences
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainPageRequest
@@ -65,10 +68,26 @@ internal object StreamCenterAvailabilityChecker {
         add(AvailabilityCheck("metadata:kitsu", "Kitsu", AvailabilityGroup.METADATA) {
             jsonApiReachable("https://kitsu.io/api/edge/anime/1", accept = "application/vnd.api+json")
         })
-        add(AvailabilityCheck("metadata:tmdb", "TMDB", AvailabilityGroup.METADATA) {
-            tmdbReachable(sharedPref).let { result ->
-                if (result.state == AvailabilityState.SUCCESS) result.copy(detail = "Sito raggiungibile; API autenticata non verificata")
-                else result
+        add(AvailabilityCheck(
+            id = "metadata:tmdb",
+            name = "TMDB",
+            group = AvailabilityGroup.METADATA,
+            enabled = StreamCenterTmdbAccess.isEnabled(sharedPref),
+            disabledReason = if (StreamCenterTmdbCredential.read(sharedPref) == null) {
+                "Nessuna chiave API: i metadati TMDB non vengono usati"
+            } else {
+                "Chiave API rifiutata da TMDB: aggiornala in Fonti › TMDB"
+            },
+        ) {
+            if (StreamCenterTmdbApiClient.get("configuration", sharedPref = sharedPref) != null) {
+                success("API raggiungibile, chiave valida")
+            } else if (StreamCenterTmdbCredential.isInvalid(sharedPref)) {
+                failure("Chiave API rifiutata da TMDB: aggiornala in Fonti › TMDB")
+            } else {
+                tmdbReachable(sharedPref).let { result ->
+                    if (result.state == AvailabilityState.SUCCESS) result.copy(detail = "Sito raggiungibile, ma l'API non risponde")
+                    else result
+                }
             }
         })
         val torrentEnabled = StreamCenterPlugin.isTorrentEnabled(sharedPref)
@@ -163,7 +182,7 @@ internal object StreamCenterAvailabilityChecker {
         val http = status.httpCode?.let { " (HTTP $it)" }.orEmpty()
         return when (status.availability) {
             StreamCenterExtAvailability.AVAILABLE -> success("Pagina di ricerca disponibile$http")
-            StreamCenterExtAvailability.VERIFICATION_REQUIRED -> warning("Verifica Cloudflare richiesta: apri Torrent > Endpoint EXT nelle Fonti$http")
+            StreamCenterExtAvailability.VERIFICATION_REQUIRED -> warning("Verifica Cloudflare richiesta: apri Fonti › Torrent › Endpoint EXT$http")
             StreamCenterExtAvailability.RATE_LIMITED -> warning("Limite temporaneo di richieste: attendi prima di riprovare$http")
             StreamCenterExtAvailability.INVALID_RESPONSE -> failure("Il server non ha restituito una pagina di ricerca valida$http")
             StreamCenterExtAvailability.UNAVAILABLE -> failure("Endpoint EXT non raggiungibile$http")

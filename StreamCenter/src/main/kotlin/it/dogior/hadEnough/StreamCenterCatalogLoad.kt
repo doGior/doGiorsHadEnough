@@ -215,24 +215,15 @@ internal suspend fun StreamCenter.loadAniListCatalogMedia(url: String): LoadResp
     val anilistId = metadata.anilistId
     val malId = metadata.malId
     val isMovie = metadata.format.equals("MOVIE", ignoreCase = true)
-    val kitsuId = runCatching {
-        kitsuMetadataClient.resolveAnimeId(malId, anilistId)
-    }.getOrNull()
-    val syncIds = listOf(
-        AnimeSyncIds(
-            anilistId = anilistId,
-            malId = malId,
-            kitsuId = kitsuId,
-        )
-    )
-    val resolvedSources = resolveAnimePlaybackSources(
+    if (!isMovie) prefetchAnimeSeries(anilistId, malId)
+    val (resolvedSources, kitsuId) = resolveAnimeSourcesAndKitsuId(
         metadata = metadata.toStreamCenterMetadata(),
         matchMetadata = AnilistMetadata(
             title = metadata.title,
             titleCandidates = metadata.titleCandidates,
         ),
-        syncIds = syncIds,
-        aniZipIds = anilistId to malId,
+        anilistId = anilistId,
+        malId = malId,
         includeAniZip = !performanceMode || shouldResolveAnimeTorrentMetadata(),
     )
     val animeUnitySources = resolvedSources.animeUnitySources
@@ -339,16 +330,6 @@ internal suspend fun StreamCenter.loadAniListCatalogMedia(url: String): LoadResp
 internal suspend fun StreamCenter.loadMyAnimeListMedia(url: String): LoadResponse {
     val media = myAnimeListCatalog.media(url)
     val isMovie = media.type == TvType.AnimeMovie
-    val resolvedKitsuId = runCatching {
-        kitsuMetadataClient.resolveAnimeId(media.id, null)
-    }.getOrNull()
-    val syncIds = listOf(
-        AnimeSyncIds(
-            anilistId = null,
-            malId = media.id,
-            kitsuId = resolvedKitsuId,
-        )
-    )
     val sourceMetadata = StreamCenterMetadata(
         title = media.title,
         originalTitle = media.japaneseTitle,
@@ -370,11 +351,11 @@ internal suspend fun StreamCenter.loadMyAnimeListMedia(url: String): LoadRespons
         title = media.title,
         titleCandidates = media.titleCandidates,
     )
-    val resolvedSources = resolveAnimePlaybackSources(
+    val (resolvedSources, resolvedKitsuId) = resolveAnimeSourcesAndKitsuId(
         metadata = sourceMetadata,
         matchMetadata = matchMetadata,
-        syncIds = syncIds,
-        aniZipIds = null to media.id,
+        anilistId = null,
+        malId = media.id,
         includeAniZip = !performanceMode || shouldResolveAnimeTorrentMetadata(),
     )
     val animeUnitySources = resolvedSources.animeUnitySources

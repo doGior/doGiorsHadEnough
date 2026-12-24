@@ -196,7 +196,7 @@ abstract class StreamCenterSectionEditingFragment : StreamCenterBaseSettingsFrag
                     setPadding(dp(11), dp(8), dp(11), dp(9))
                     background = cardBackground(COLOR_INPUT_FILL, tint(accent, "44"), 10)
                     layoutParams = verticalParams(top = 10)
-                    addView(bodyText("Anteprima", 10).apply {
+                    addView(bodyText("Anteprima", 11).apply {
                         typeface = Typeface.DEFAULT_BOLD
                         setTextColor(Color.parseColor(accent))
                     })

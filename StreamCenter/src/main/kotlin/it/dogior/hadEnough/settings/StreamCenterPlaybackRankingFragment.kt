@@ -20,9 +20,7 @@ import java.util.Locale
 class StreamCenterPlaybackRankingFragment : StreamCenterBaseSettingsFragment() {
     override val screenTitle: String = "Classifica fonti"
 
-    override val screenIcon: String = "🧪"
-
-    override val screenAccent: String get() = COLOR_EXPERIMENTAL
+    override val screenIcon: String = "🏆"
 
     override fun screenAction(): SettingsScreenAction = SettingsScreenAction(
         label = "Cancella",
@@ -41,7 +39,6 @@ class StreamCenterPlaybackRankingFragment : StreamCenterBaseSettingsFragment() {
             setPadding(paddingLeft, 0, paddingRight, paddingBottom)
             minimumHeight = standardSubmenuMinimumHeight()
         }
-        content.addView(experimentalBanner())
         rankingContainer = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = verticalParams(top = 2)
@@ -69,7 +66,7 @@ class StreamCenterPlaybackRankingFragment : StreamCenterBaseSettingsFragment() {
         val container = rankingContainer ?: return
         container.removeAllViews()
         if (summaries.isEmpty()) {
-            container.addView(emptyStateCard("Nessuna riproduzione misurata finora", COLOR_EXPERIMENTAL, "🎯"))
+            container.addView(emptyStateCard("Nessuna riproduzione misurata finora", COLOR_ACCENT, "🎯"))
         }
         var position = 0
         summaries.groupBy(PlaybackInsightSummary::tier).toSortedMap(compareBy(PlaybackTier::ordinal)).forEach { (tier, group) ->
@@ -81,7 +78,7 @@ class StreamCenterPlaybackRankingFragment : StreamCenterBaseSettingsFragment() {
         }
         container.addView(sectionHeading("Ritrovamento · dalla più veloce a trovare i link"))
         if (discoveries.isEmpty()) {
-            container.addView(emptyStateCard("Nessuna ricerca di fonti misurata finora", COLOR_EXPERIMENTAL, "⏱️"))
+            container.addView(emptyStateCard("Nessuna ricerca di fonti misurata finora", COLOR_ACCENT, "⏱️"))
             return
         }
         discoveries.forEachIndexed { index, summary -> container.addView(discoveryRow(index + 1, summary)) }
@@ -90,8 +87,8 @@ class StreamCenterPlaybackRankingFragment : StreamCenterBaseSettingsFragment() {
     private fun discoveryRow(position: Int, summary: SourceDiscoverySummary): View = settingsRow(
         title = summary.sourceName,
         summary = discoverySummaryText(summary),
-        accent = COLOR_EXPERIMENTAL,
-        leadingView = iconBadge("$position", COLOR_EXPERIMENTAL, size = 36, marginEnd = 12),
+        accent = COLOR_ACCENT,
+        leadingView = iconBadge("$position", COLOR_ACCENT, size = 36, marginEnd = 12),
     ) { showDiscoveryDetails(position, summary) }.view
 
     private fun discoverySummaryText(summary: SourceDiscoverySummary): String {
@@ -122,7 +119,7 @@ class StreamCenterPlaybackRankingFragment : StreamCenterBaseSettingsFragment() {
             }
         }
         val alertDialog = AlertDialog.Builder(requireContext())
-            .setCustomTitle(dialogTitle("⏱️ ${summary.sourceName}", COLOR_EXPERIMENTAL))
+            .setCustomTitle(dialogTitle("⏱️ ${summary.sourceName}", COLOR_ACCENT))
             .setMessage(lines.joinToString("\n"))
             .setPositiveButton("Chiudi", null)
             .create()
@@ -141,13 +138,15 @@ class StreamCenterPlaybackRankingFragment : StreamCenterBaseSettingsFragment() {
     private fun rankingRow(position: Int, summary: PlaybackInsightSummary): View = settingsRow(
         title = summary.sourceName,
         summary = rowSummary(summary),
-        accent = COLOR_EXPERIMENTAL,
-        leadingView = iconBadge("$position", COLOR_EXPERIMENTAL, size = 36, marginEnd = 12),
+        accent = COLOR_ACCENT,
+        leadingView = iconBadge("$position", COLOR_ACCENT, size = 36, marginEnd = 12),
     ) { showDetails(position, summary) }.view
 
     private fun rowSummary(summary: PlaybackInsightSummary): String {
-        val rating = summary.score?.let { "$it punti" }
-            ?: "in prova, mancano ${summary.missingSamples} riproduzioni"
+        val rating = summary.score?.let { "$it punti" } ?: when (summary.missingSamples) {
+            1 -> "serve ancora 1 riproduzione"
+            else -> "servono ancora ${summary.missingSamples} riproduzioni"
+        }
         return "${summary.host} · $rating"
     }
 
@@ -163,7 +162,7 @@ class StreamCenterPlaybackRankingFragment : StreamCenterBaseSettingsFragment() {
             summary.height?.let { add("Qualità reale: ${it}p") }
         }
         val alertDialog = AlertDialog.Builder(requireContext())
-            .setCustomTitle(dialogTitle("🧪 ${summary.sourceName}", COLOR_EXPERIMENTAL))
+            .setCustomTitle(dialogTitle("🏆 ${summary.sourceName}", COLOR_ACCENT))
             .setMessage(lines.joinToString("\n"))
             .setPositiveButton("Chiudi", null)
             .create()

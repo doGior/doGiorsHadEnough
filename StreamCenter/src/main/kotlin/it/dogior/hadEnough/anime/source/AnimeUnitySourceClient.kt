@@ -238,7 +238,7 @@ internal class AnimeUnitySourceClient(
             if (!allowTitleFallback) {
                 AnimeSourceLog.warning(
                     SOURCE_NAME,
-                    "Fallback titolo non applicato: piu identificativi disponibili",
+                    "Fallback titolo non applicato: più identificativi disponibili",
                 )
                 return emptyList()
             }

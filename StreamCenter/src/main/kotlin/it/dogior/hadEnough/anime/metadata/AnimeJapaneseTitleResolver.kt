@@ -4,7 +4,6 @@ import it.dogior.hadEnough.model.AniZipEpisodeCatalog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import java.text.Normalizer
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 internal data class AnimeJapaneseTitleHints(

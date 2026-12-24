@@ -26,6 +26,11 @@ import java.util.Locale
 class StreamCenterLogsSettingsFragment : StreamCenterBaseSettingsFragment() {
     override val screenTitle: String = "Log"
 
+    override fun screenAction(): SettingsScreenAction = SettingsScreenAction(
+        label = "Svuota",
+        description = "Elimina tutte le sessioni di log salvate",
+        onInvoke = { showClearLogsConfirmation() },
+    )
 
     private data class PendingLogExport(
         val fileName: String,
@@ -484,6 +489,44 @@ class StreamCenterLogsSettingsFragment : StreamCenterBaseSettingsFragment() {
             )
             dialog.dismiss()
             deleteLog(log)
+        }
+    }
+
+    private fun showClearLogsConfirmation() {
+        val ctx = context ?: return
+        val dialog = AlertDialog.Builder(ctx)
+            .setCustomTitle(dialogTitle("Svuota log"))
+            .setMessage("Tutte le sessioni di log salvate verranno eliminate definitivamente.")
+            .setPositiveButton("Svuota", null)
+            .setNegativeButton("Chiudi", null)
+            .create()
+        applyDialogBackdrop(dialog)
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            dialog.dismiss()
+            clearLogs()
+        }
+    }
+
+    private fun clearLogs() {
+        val ctx = context ?: return
+        CoroutineScope(Dispatchers.IO).launch {
+            val result = runCatching { StreamCenterLogger.clearLogs(ctx.applicationContext) }
+            withContext(Dispatchers.Main) {
+                if (!isAdded) return@withContext
+                result.onSuccess { removed ->
+                    saveToast(
+                        when (removed) {
+                            0 -> "Nessun log da eliminare"
+                            1 -> "1 sessione di log eliminata"
+                            else -> "$removed sessioni di log eliminate"
+                        },
+                    )
+                    loadSessions()
+                }.onFailure { error ->
+                    showLogDeletionError(error)
+                }
+            }
         }
     }
 

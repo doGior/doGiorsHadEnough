@@ -69,7 +69,7 @@ internal object StreamCenterRemote {
         send(context, handoff, "il telefono") {
             StreamCenterRemoteNavigator.park(handoff)
             StreamCenterRemotePlayer.pause()
-            StreamCenterRemoteNavigator.toast("Telefono non trovato: apri StreamCenter sul telefono e tocca «Riprendi qui» in Telecomando")
+            StreamCenterRemoteNavigator.toast("Telefono non trovato: apri StreamCenter sul telefono e tocca «Riprendi qui» in «Telecomando e continuità»")
         }
     }
 

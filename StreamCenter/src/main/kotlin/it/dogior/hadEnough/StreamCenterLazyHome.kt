@@ -59,9 +59,12 @@ internal class StreamCenterLazyHome(private val api: StreamCenter) {
 
     private val scoreWatcherStarted = AtomicBoolean(false)
 
+    private val previewFill = StreamCenterPreviewFill(api)
+
     suspend fun page(page: Int, request: MainPageRequest, load: HomeSectionLoader): HomePageResponse {
         startScoreWatcher()
         val stamp = api.lastHomepageRequest
+        if (page == 1) previewFill.ensure(stamp)
         val progressive = StreamCenterPlugin.isLazyHomeEnabled(api.sharedPref) || StreamCenterHomeReuse.hasFirstPages(api)
         val viewModel = if (page == 1 && stamp > 0L && progressive) {
             withContext(Dispatchers.Main) { homeViewModel() }

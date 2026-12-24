@@ -94,8 +94,6 @@ internal class StreamCenterLocalSyncSettingsFragment : StreamCenterBaseSettingsF
         actionCard().also(content::addView)
         content.addView(sectionHeading("Automatico"))
         autoSyncCard().also(content::addView)
-        content.addView(sectionHeading("Telecomando"))
-        content.addView(remoteControlCard())
         content.addView(sectionHeading("Attività"))
         sessionCard().also(content::addView)
         startSessionClock()
@@ -159,7 +157,7 @@ internal class StreamCenterLocalSyncSettingsFragment : StreamCenterBaseSettingsF
     override fun onError(message: String, error: Throwable?) = onUi {
         appendEvent(StreamCenterLocalSyncEvent("Errore", message))
         AlertDialog.Builder(requireContext())
-            .setCustomTitle(dialogTitle("Sync Locale non completato", COLOR_DANGER))
+            .setCustomTitle(dialogTitle("Sincronizzazione non riuscita", COLOR_DANGER))
             .setMessage(message)
             .setNegativeButton("Chiudi", null)
             .create()
@@ -175,7 +173,7 @@ internal class StreamCenterLocalSyncSettingsFragment : StreamCenterBaseSettingsF
             setPadding(dp(14), dp(14), dp(14), dp(14))
             background = cardBackground(COLOR_CARD, COLOR_CARD, 14)
             layoutParams = verticalParams()
-            addView(bodyText("Invia da un dispositivo e ricevi sull'altro, sulla stessa rete Wi-Fi", 12).apply {
+            addView(bodyText("Invia da un dispositivo e ricevi sull'altro, sulla stessa rete locale (Wi-Fi o cavo)", 12).apply {
                 setPadding(dp(2), 0, dp(2), dp(12))
             })
             addView(
@@ -577,6 +575,7 @@ internal class StreamCenterLocalSyncSettingsFragment : StreamCenterBaseSettingsF
         StreamCenterLocalSyncCategory.LIBRARY -> "📚"
         StreamCenterLocalSyncCategory.CLOUDSTREAM_CONFIG -> "📦"
         StreamCenterLocalSyncCategory.STREAMCENTER_CONFIG -> "⚙️"
+        StreamCenterLocalSyncCategory.ACCOUNTS -> "🔑"
     }
 
     private fun showAutoCategoriesDialog() {
@@ -636,7 +635,7 @@ internal class StreamCenterLocalSyncSettingsFragment : StreamCenterBaseSettingsF
             .setCustomTitle(dialogTitle("Cosa vuoi inviare", COLOR_ACCENT))
             .setView(options)
             .setPositiveButton("Invia") { _, _ ->
-                if (selected.isNotEmpty()) startSending(selected.toSet())
+                if (selected.isNotEmpty()) startSending(selected.toSet()) else saveToast("Seleziona almeno una categoria da inviare")
             }
             .setNegativeButton("Chiudi", null)
             .create()
@@ -648,7 +647,7 @@ internal class StreamCenterLocalSyncSettingsFragment : StreamCenterBaseSettingsF
 
     private fun startSending(categories: Set<StreamCenterLocalSyncCategory>) {
         resetSessionView(
-            "Preparazione di ${categories.joinToString(", ") { it.title.lowercase(Locale.ITALIAN) }}",
+            "Preparazione di ${categories.joinToString(", ") { it.title.replaceFirstChar { c -> c.lowercase(Locale.ITALIAN) } }}",
         )
         manager.startSending(categories)
     }
@@ -668,7 +667,7 @@ internal class StreamCenterLocalSyncSettingsFragment : StreamCenterBaseSettingsF
     private fun showOfferConfirmation(offer: StreamCenterLocalSyncOffer) {
         val message = when (offer.type) {
             StreamCenterLocalSyncPayloadType.SELECTIVE ->
-                "È stata trovata una selezione di dati da ${offer.senderName}. Verranno sostituite soltanto le categorie incluse nella selezione (libreria/progressi e/o configurazioni); le categorie non incluse resteranno invariate. Vuoi scaricarla e applicarla?"
+                "È stata trovata una selezione di dati da ${offer.senderName}. I dati delle categorie scelte dal mittente (libreria e progressi, configurazioni e/o account collegati) prenderanno il posto di quelli di questo dispositivo; le categorie non incluse resteranno invariate. Vuoi scaricarla e applicarla?"
         }
         val details = buildString {
             append(message)
@@ -754,7 +753,7 @@ internal class StreamCenterLocalSyncSettingsFragment : StreamCenterBaseSettingsF
             if (result.restartRequired) append(".\n\nRiavvia CloudStream.")
         }
         val builder = AlertDialog.Builder(requireContext())
-            .setCustomTitle(dialogTitle("Sync Locale completato", COLOR_ACCENT))
+            .setCustomTitle(dialogTitle("Sincronizzazione completata", COLOR_ACCENT))
             .setMessage(statistics)
         if (result.restartRequired) {
             builder

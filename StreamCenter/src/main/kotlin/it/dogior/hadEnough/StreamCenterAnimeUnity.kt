@@ -152,20 +152,20 @@ internal fun StreamCenter.animeUnityPoster(imageUrl: String?): String? {
     return "https://${animeUnityImageHost()}/anime/$fileName"
 }
 
+private suspend fun StreamCenter.fetchMissingAnimeScores(items: List<AnimeUnityHomeItem>): Map<Int, String> =
+    withTimeoutOrNull(ANIME_HOME_SCORE_TIMEOUT_MS) {
+        aniListMetadataClient.fetchScores(items.filter { it.score == null }.mapNotNull { it.anilistId })
+    }.orEmpty()
+
 internal suspend fun StreamCenter.buildGroupedAnimeUnityHomeResponses(
     items: List<AnimeUnityHomeItem>,
     showDubStatus: Boolean,
     showEpisodeNumber: Boolean,
     showScore: Boolean,
     limit: Int,
+    knownScores: Map<Int, String>? = null,
 ): List<SearchResponse> {
-    val anilistScores = if (showScore) {
-        withTimeoutOrNull(ANIME_HOME_SCORE_TIMEOUT_MS) {
-            aniListMetadataClient.fetchScores(items.filter { it.score == null }.mapNotNull { it.anilistId })
-        }.orEmpty()
-    } else {
-        emptyMap()
-    }
+    val anilistScores = knownScores ?: if (showScore) fetchMissingAnimeScores(items) else emptyMap()
     if (!StreamCenterPlugin.shouldGroupAnimeVariants(sharedPref)) {
         val seen = mutableSetOf<String>()
         return items.mapNotNull { item ->
@@ -242,22 +242,28 @@ internal suspend fun StreamCenter.buildBaseCatalogAnimeUnityRecommendations(
         .map(withIds)
         .filterNot { recommendation -> isCurrentAnime(recommendation) || recommendation.id in relatedIds }
     val (_, showDubStatus, showEpisodeNumber) = cardLabelVisibility()
+    val relatedItems = related.flatMap { it.toAnimeUnityHomeItems() }
+    val recommendedItems = recommendations.flatMap { it.toAnimeUnityHomeItems() }
+    // Un'unica richiesta: AniList ne accetta poche al minuto.
+    val scores = if (showCardScores) fetchMissingAnimeScores(relatedItems + recommendedItems) else emptyMap()
     val relatedResponses = buildGroupedAnimeUnityHomeResponses(
-        items = related.flatMap { recommendation -> recommendation.toAnimeUnityHomeItems() },
+        items = relatedItems,
         showDubStatus = showDubStatus,
         showEpisodeNumber = showEpisodeNumber,
         showScore = showCardScores,
         limit = limit,
+        knownScores = scores,
     )
     val auResult = if (relatedResponses.size >= limit || recommendations.isEmpty()) {
         relatedResponses
     } else {
         val suggestedResponses = buildGroupedAnimeUnityHomeResponses(
-            items = recommendations.flatMap { recommendation -> recommendation.toAnimeUnityHomeItems() },
+            items = recommendedItems,
             showDubStatus = showDubStatus,
             showEpisodeNumber = showEpisodeNumber,
             showScore = showCardScores,
             limit = limit,
+            knownScores = scores,
         )
         (relatedResponses + suggestedResponses)
             .distinctBy { response -> response.url }
@@ -409,9 +415,9 @@ internal suspend fun StreamCenter.fetchAnimeUnityLatestHome(
     showEpisodeNumber: Boolean,
 ): List<SearchResponse> {
     val entries = mutableListOf<Triple<AnimeUnityAnime, Boolean, Int?>>()
-    var page = 1
-    while (page <= ANIME_UNITY_LATEST_MAX_PAGES) {
-        val root = JSONObject(fetchAnimeUnityJson("/api/home/latest-episodes?per_page=20&page=$page"))
+    suspend fun fetchPage(page: Int) =
+        JSONObject(fetchAnimeUnityJson("/api/home/latest-episodes?per_page=20&page=$page"))
+    fun addPage(root: JSONObject): Int {
         val data = root.optJSONArray("data") ?: error("AnimeUnity: dati ultimi episodi non validi")
         data.objects().forEach { video ->
             val episode = video.optJSONObject("episode") ?: return@forEach
@@ -422,9 +428,23 @@ internal suspend fun StreamCenter.fetchAnimeUnityLatestHome(
                 parseWholeAnimeEpisodeNumber(episode.optNullableString("number")),
             )
         }
-        val distinctAnime = entries.distinctBy { it.first.id }.size
-        if (distinctAnime >= limit || page >= (root.optNullableInt("last_page") ?: page)) break
-        page++
+        return entries.distinctBy { it.first.id }.size
+    }
+    val firstPage = fetchPage(1)
+    var distinctAnime = addPage(firstPage)
+    val lastPage = minOf(firstPage.optNullableInt("last_page") ?: 1, ANIME_UNITY_LATEST_MAX_PAGES)
+    var page = 2
+    while (distinctAnime < limit && page <= lastPage) {
+        // Dalle pagine già lette si stima quante ne servono ancora: quelle si scaricano insieme.
+        val perPage = (distinctAnime / (page - 1)).coerceAtLeast(1)
+        val needed = (limit - distinctAnime + perPage - 1) / perPage
+        val pages = page..minOf(page + needed - 1, lastPage)
+        val loaded = coroutineScope { pages.map { async(Dispatchers.IO) { fetchPage(it) } }.awaitAll() }
+        for (root in loaded) {
+            if (distinctAnime >= limit) break
+            distinctAnime = addPage(root)
+        }
+        page = pages.last + 1
     }
     return buildAnimeUnityEntryResponses(entries, limit, showScore, showDubStatus, showEpisodeNumber)
 }

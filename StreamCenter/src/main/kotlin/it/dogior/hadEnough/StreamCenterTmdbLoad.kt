@@ -33,6 +33,8 @@ import it.dogior.hadEnough.extensions.*
 import it.dogior.hadEnough.extractor.*
 import it.dogior.hadEnough.model.*
 import it.dogior.hadEnough.stremio.*
+import it.dogior.hadEnough.tmdb.StreamCenterTmdbAccess
+import it.dogior.hadEnough.tmdb.TmdbApiKeyRequiredException
 import it.dogior.hadEnough.tmdb.StreamCenterTmdbApiClient
 import it.dogior.hadEnough.tmdb.StreamCenterTmdbPages
 import it.dogior.hadEnough.tmdb.TmdbPage
@@ -51,6 +53,7 @@ import it.dogior.hadEnough.util.parseMetadataDate
 import it.dogior.hadEnough.util.parseMetadataRuntime
 import it.dogior.hadEnough.util.runCatchingCancellable
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -66,6 +69,16 @@ internal suspend fun StreamCenter.loadTmdbMedia(
     scHint: StreamingCommunityTitle? = null,
     strictTmdbMetadata: Boolean = false,
     cacheable: Boolean = false,
+): LoadResponse = coroutineScope {
+    loadTmdbMedia(this, actualUrl, scHint, strictTmdbMetadata, cacheable)
+}
+
+private suspend fun StreamCenter.loadTmdbMedia(
+    scope: CoroutineScope,
+    actualUrl: String,
+    scHint: StreamingCommunityTitle?,
+    strictTmdbMetadata: Boolean,
+    cacheable: Boolean,
 ): LoadResponse {
     val isTvSeries = actualUrl.contains("/tv/")
     val cacheActive = cacheable && StreamCenterMediaCache.isEnabled(sharedPref)
@@ -84,7 +97,23 @@ internal suspend fun StreamCenter.loadTmdbMedia(
             return rebuildTmdbMediaFromCache(cached)
         }
     }
+    if (!StreamCenterTmdbAccess.isEnabled(sharedPref)) {
+        return loadTmdbMediaWithoutKey(actualUrl, scHint, isTvSeries, strictTmdbMetadata)
+    }
     val minimalMetadata = performanceMode && !strictTmdbMetadata
+    // Ciò che non dipende dagli altri dati parte subito, così l'attesa è quella della richiesta più lenta.
+    fun startStreamingCommunityEpisodes(title: StreamingCommunityTitle) = scope.async(Dispatchers.IO) {
+        withTimeoutOrNull(StreamCenter.SC_EPISODE_DETAILS_TIMEOUT_MS) {
+            runCatchingCancellable {
+                streamingCommunityClient.episodeDetails(title, includeMetadata = !minimalMetadata)
+            }.getOrNull()
+        }.orEmpty()
+    }
+    val hintedEpisodeDetails = scHint?.takeIf { isTvSeries }?.let(::startStreamingCommunityEpisodes)
+    if (StreamCenterTmdbApiClient.isActive()) {
+        if (isTvSeries) extractTmdbId(actualUrl)?.toIntOrNull()?.let(::prefetchTmdbApiSeasons)
+        if (needsTmdbSourceIdentifiers()) prefetchTmdbDocument(actualUrl)
+    }
     val apiMedia = fetchTmdbApiMedia(isTvSeries, extractTmdbId(actualUrl)?.toIntOrNull(), minimalMetadata)
     if (apiMedia == null && isTvSeries) prefetchTmdbSeasons(actualUrl)
     val (doc, tmdbEnglishTitle, scrapedLogo) = coroutineScope {
@@ -128,13 +157,30 @@ internal suspend fun StreamCenter.loadTmdbMedia(
     ) {
         sourceMetadata?.let {
             withTimeoutOrNull(StreamCenter.SC_TITLE_LOOKUP_TIMEOUT_MS) {
-                runCatchingCancellable { streamingCommunityClient.findTitle(it, isTvSeries) }.getOrNull()
+                runCatchingCancellable {
+                    retryOnNewSourceDomain(StreamCenterPlugin.PREF_SOURCE_STREAMINGCOMMUNITY) {
+                        streamingCommunityClient.findTitle(it, isTvSeries)
+                    }
+                }.getOrNull()
             }
         }
     } else {
         null
     }
     val sc = streamingCommunityTitle
+    val episodeDetailsDeferred = hintedEpisodeDetails
+        ?: sc?.takeIf { isTvSeries }?.let(::startStreamingCommunityEpisodes)
+    val recommendationsDeferred = scope.async(Dispatchers.IO) {
+        if (strictTmdbMetadata) {
+            runCatchingCancellable {
+                tmdbCatalog.recommendations(this@loadTmdbMedia, actualUrl, showCardScores)
+            }.getOrDefault(emptyList())
+        } else if (!performanceMode) {
+            sc?.let { fetchStreamingCommunityRecommendations(it) }.orEmpty()
+        } else {
+            emptyList()
+        }
+    }
     val tmdbImdbId = doc?.let(this::extractTmdbImdbId)
     val resolvedStremioImdbId = if (
         tmdbImdbId == null &&
@@ -241,13 +287,7 @@ internal suspend fun StreamCenter.loadTmdbMedia(
         ),
         level = if (sc == null) StreamCenterLogger.Level.WARNING else StreamCenterLogger.Level.INFO,
     )
-    val recommendations = if (strictTmdbMetadata) {
-        runCatching { tmdbCatalog.recommendations(this, actualUrl, showCardScores) }.getOrDefault(emptyList())
-    } else if (!performanceMode) {
-        sc?.let { runCatching { fetchStreamingCommunityRecommendations(it) }.getOrDefault(emptyList()) }.orEmpty()
-    } else {
-        emptyList()
-    }
+    val recommendations = recommendationsDeferred.await()
 
     var snapshotEpisodes: List<Episode> = emptyList()
     var snapshotSeasons: List<SeasonData> = emptyList()
@@ -255,16 +295,7 @@ internal suspend fun StreamCenter.loadTmdbMedia(
     var snapshotDuration = metadata.duration
     val response = if (isTvSeries) {
         val episodeFallbackPoster = poster.takeIf { !performanceMode || strictTmdbMetadata }
-        val episodeMinimalMetadata = performanceMode && !strictTmdbMetadata
-        val streamingCommunityEpisodeDetails = streamingCommunityTitle
-            ?.let {
-                withTimeoutOrNull(StreamCenter.SC_EPISODE_DETAILS_TIMEOUT_MS) {
-                    runCatchingCancellable {
-                        streamingCommunityClient.episodeDetails(it, includeMetadata = !episodeMinimalMetadata)
-                    }.getOrNull()
-                }
-            }
-            .orEmpty()
+        val streamingCommunityEpisodeDetails = episodeDetailsDeferred?.await().orEmpty()
         val streamingCommunityEpisodes = streamingCommunityEpisodeDetails.mapValues { it.value.playback }
         val episodes = runCatching {
             reconcileWithStreamingCommunityOrder(
@@ -275,14 +306,14 @@ internal suspend fun StreamCenter.loadTmdbMedia(
                     stremioContext = stremioContext,
                     torrentContext = torrentContext,
                     fallbackPoster = episodeFallbackPoster,
-                    minimalMetadata = episodeMinimalMetadata,
+                    minimalMetadata = minimalMetadata,
                 ),
                 actualUrl = actualUrl,
                 streamingCommunityEpisodes = streamingCommunityEpisodes,
                 stremioContext = stremioContext,
                 torrentContext = torrentContext,
                 fallbackPoster = episodeFallbackPoster,
-                minimalMetadata = episodeMinimalMetadata,
+                minimalMetadata = minimalMetadata,
                 streamingCommunityMetadata = streamingCommunityEpisodeDetails.mapValues { it.value.metadata },
             ).ifEmpty {
                 if (strictTmdbMetadata) {
@@ -712,6 +743,43 @@ internal fun StreamCenter.buildMetadata(
     )
 }
 
+/**
+ * Senza chiave API TMDB non viene letto nulla da TMDB: la scheda si costruisce con i dati della fonte
+ * (StreamingCommunity), cercando il titolo per nome e verificandolo con l'ID TMDB.
+ */
+internal suspend fun StreamCenter.loadTmdbMediaWithoutKey(
+    actualUrl: String,
+    scHint: StreamingCommunityTitle?,
+    isTvSeries: Boolean,
+    strictTmdbMetadata: Boolean,
+): LoadResponse {
+    if (strictTmdbMetadata) throw TmdbApiKeyRequiredException()
+    scHint?.let { return loadStreamingCommunityOnly(it) }
+    val tmdbId = extractTmdbId(actualUrl)
+    val title = streamCenterUrlParameter(actualUrl, "title")
+        ?: StreamCenterCardMemory.seed(actualUrl)?.name
+        ?: StreamCenterCardMemory.seed(stripStreamCenterParams(actualUrl))?.name
+    if (
+        tmdbId != null && title != null && catalogDefinition == null &&
+        isSourceAvailable(StreamCenterPlugin.PREF_SOURCE_STREAMINGCOMMUNITY)
+    ) {
+        val lookup = StreamCenterMetadata(
+            title = title, originalTitle = null, plot = null, poster = null, background = null,
+            tags = emptyList(), year = null, tmdbId = tmdbId, score = null, people = emptyList(),
+            contentRating = null, showStatus = null, comingSoon = false, duration = null, trailerUrl = null,
+        )
+        val sourceTitle = withTimeoutOrNull(StreamCenter.SC_TITLE_LOOKUP_TIMEOUT_MS) {
+            runCatchingCancellable {
+                retryOnNewSourceDomain(StreamCenterPlugin.PREF_SOURCE_STREAMINGCOMMUNITY) {
+                    streamingCommunityClient.findTitle(lookup, isTvSeries)
+                }
+            }.getOrNull()
+        }
+        if (sourceTitle != null) return loadStreamingCommunityOnly(sourceTitle)
+    }
+    throw TmdbApiKeyRequiredException()
+}
+
 internal suspend fun StreamCenter.getTmdbDocument(
     url: String,
     page: Int? = null,
@@ -729,6 +797,7 @@ private fun StreamCenter.tmdbRequestUrl(url: String, page: Int? = null): String 
     stripStreamCenterParams(normalizeTmdbUrl(url, page))
 
 private suspend fun StreamCenter.fetchTmdbPage(requestUrl: String): TmdbPage {
+    StreamCenterTmdbAccess.requireEnabled(sharedPref)
     val response = StreamCenterHostGate.request(requestUrl) {
         app.get(
             requestUrl,

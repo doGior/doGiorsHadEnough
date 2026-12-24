@@ -6,6 +6,7 @@ import com.lagradost.cloudstream3.CommonActivity
 import com.lagradost.cloudstream3.app
 import it.dogior.hadEnough.StreamCenterPlugin
 import it.dogior.hadEnough.cache.ExpiringCache
+import it.dogior.hadEnough.util.SharedRequests
 import it.dogior.hadEnough.util.StreamCenterHostGate
 import it.dogior.hadEnough.util.StreamCenterLogger
 import it.dogior.hadEnough.util.runCatchingCancellable
@@ -20,6 +21,7 @@ internal object StreamCenterTmdbApiClient {
     private const val LANGUAGE = "it-IT"
     private const val TIMEOUT_SECONDS = 15L
     private val responses = ExpiringCache<String, JSONObject>(maxEntries = 256, ttlMillis = 10 * 60 * 1_000L)
+    private val runningRequests = SharedRequests<String, JSONObject?>()
     private val userAgent = "MediaClient/1.0"
 
     fun clearCache() = responses.clear()
@@ -37,6 +39,16 @@ internal object StreamCenterTmdbApiClient {
         val query = mapOf("language" to LANGUAGE) + params
         val cacheKey = "$path?" + query.entries.sortedBy { it.key }.joinToString("&") { "${it.key}=${it.value}" }
         responses[cacheKey]?.let { return it }
+        return runningRequests.run(cacheKey) { fetch(credential, path, query, cacheKey, sharedPref) }
+    }
+
+    private suspend fun fetch(
+        credential: TmdbCredential,
+        path: String,
+        query: Map<String, String>,
+        cacheKey: String,
+        sharedPref: SharedPreferences?,
+    ): JSONObject? {
         val response = runCatchingCancellable { request(credential, path, query, sharedPref) }
             .getOrElse { error ->
                 StreamCenterLogger.warning(
@@ -50,7 +62,7 @@ internal object StreamCenterTmdbApiClient {
             401 -> {
                 responses.clear()
                 if (StreamCenterTmdbCredential.markInvalid(sharedPref)) {
-                    CommonActivity.showToast("Chiave TMDB non valida: torno alla lettura del sito", Toast.LENGTH_LONG)
+                    CommonActivity.showToast("Chiave TMDB non valida: i dati TMDB restano spenti finché non la aggiorni in Fonti › TMDB", Toast.LENGTH_LONG)
                 }
                 null
             }

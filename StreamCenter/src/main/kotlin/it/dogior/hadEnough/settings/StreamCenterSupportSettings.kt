@@ -34,7 +34,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.edit
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
-import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.syncproviders.AccountManager
 import com.lagradost.cloudstream3.syncproviders.SyncIdName
 import kotlinx.coroutines.CancellationException
@@ -71,11 +70,10 @@ abstract class StreamCenterSupportSettingsFragment : StreamCenterBaseSettingsFra
     }
 
     private var setVpnGuardChecked: ((Boolean) -> Unit)? = null
-    private var setLibassChecked: ((Boolean) -> Unit)? = null
 
     protected fun vpnGuardRow(): View = switchRow(
         title = "Protezione VPN",
-        summary = "Blocca Internet finché la VPN non è attiva",
+        summary = "Niente connessioni senza VPN attiva",
         checked = StreamCenterPlugin.isVpnRequired(sharedPref),
         defaultChecked = StreamCenterPlugin.isVpnRequired(null),
         accent = COLOR_ACCENT,
@@ -84,20 +82,6 @@ abstract class StreamCenterSupportSettingsFragment : StreamCenterBaseSettingsFra
         bindChecked = { setter -> setVpnGuardChecked = setter },
     ) { enabled ->
         sharedPref?.edit { putBoolean(StreamCenterPlugin.PREF_REQUIRE_VPN, enabled) }
-    }
-
-    protected fun libassSubtitlesRow(): View = switchRow(
-        title = "Sottotitoli ASS avanzati",
-        summary = "Stili, posizioni, karaoke e font degli anime con libass",
-        checked = StreamCenterPlugin.isLibassSubtitlesEnabled(sharedPref),
-        defaultChecked = StreamCenterPlugin.isLibassSubtitlesEnabled(null),
-        accent = COLOR_ACCENT,
-        icon = "💬",
-        fixedHeight = true,
-        bindChecked = { setter -> setLibassChecked = setter },
-    ) { enabled ->
-        sharedPref?.edit { putBoolean(StreamCenterPlugin.PREF_LIBASS_SUBTITLES, enabled) }
-        saveToast("Vale dal prossimo video che apri")
     }
 
     protected fun logCard(): View = navigationRow(
@@ -119,10 +103,10 @@ abstract class StreamCenterSupportSettingsFragment : StreamCenterBaseSettingsFra
     }
 
     protected fun playbackRankingCard(): View = navigationRow(
-        icon = "🧪",
+        icon = "🏆",
         title = "Classifica fonti",
-        summary = "In prova · quali fonti partono meglio su questo dispositivo",
-        accent = COLOR_EXPERIMENTAL,
+        summary = "Quali fonti partono meglio su questo dispositivo",
+        accent = COLOR_ACCENT,
     ) {
         openScreen(StreamCenterPlaybackRankingFragment(), "StreamCenterPlaybackRanking")
     }
@@ -175,7 +159,7 @@ abstract class StreamCenterSupportSettingsFragment : StreamCenterBaseSettingsFra
     protected fun syncLocaleCard(): View = navigationRow(
         icon = "🔐",
         title = "Sync tra dispositivi",
-        summary = "Allinea liste e impostazioni sulla stessa rete Wi-Fi",
+        summary = "Allinea liste e impostazioni sulla stessa rete locale",
         accent = COLOR_ACCENT,
     ) { showLocalSyncWarningDialog() }
 
@@ -189,7 +173,9 @@ abstract class StreamCenterSupportSettingsFragment : StreamCenterBaseSettingsFra
             .setCustomTitle(dialogTitle("Ripristina impostazioni"))
             .setMessage(
                 "Vuoi riportare StreamCenter alle impostazioni iniziali?\n\n" +
-                    "Restano la cache, gli ID inseriti a mano e la chiave TMDB.",
+                    "Restano cache, log, ID inseriti a mano, chiave TMDB e dispositivi associati. " +
+                    "I file di backup non vengono toccati, ma la cartella dei backup torna quella predefinita " +
+                    "e la sincronizzazione automatica viene disattivata; la coda «Prossimi da guardare» viene svuotata.",
             )
             .setPositiveButton("Ripristina") { _, _ ->
                 runCatching {
@@ -199,7 +185,6 @@ abstract class StreamCenterSupportSettingsFragment : StreamCenterBaseSettingsFra
                     )
                 }.onSuccess {
                     setVpnGuardChecked?.invoke(StreamCenterPlugin.isVpnRequired(sharedPref))
-                    setLibassChecked?.invoke(StreamCenterPlugin.isLibassSubtitlesEnabled(sharedPref))
                     refreshVisibleSettingsEffects()
                     resetRestartNeeded()
                     saveToast("StreamCenter ripristinato")

@@ -7,13 +7,19 @@ import it.dogior.hadEnough.StreamCenterPlugin
 import it.dogior.hadEnough.util.StreamCenterHostGate
 import it.dogior.hadEnough.util.runCatchingCancellable
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStreamReader
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipInputStream
 
 internal data class TmdbAnimeEpisodeReference(
@@ -28,6 +34,18 @@ internal class AniBridgeEpisodeMappingClient(
 ) {
     private val mappingCache = ConcurrentHashMap<String, Map<Int, TmdbAnimeEpisodeReference>>()
     private val archiveMutex = Mutex()
+    private val refreshScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val refreshRunning = AtomicBoolean(false)
+
+    @Volatile
+    private var lastRefreshAt = 0L
+
+    private class Lookup(val anilistId: Int, val episodeNumbers: Set<Int>) {
+        val mapping = CompletableDeferred<Map<Int, TmdbAnimeEpisodeReference>>()
+    }
+
+    private val waitingLookups = ConcurrentLinkedQueue<Lookup>()
+    private val parseMutex = Mutex()
 
     suspend fun fetch(
         anilistId: Int,
@@ -62,7 +80,7 @@ internal class AniBridgeEpisodeMappingClient(
         MetadataLog.info(SOURCE, "Risoluzione mappature episodi avviata", requestDetails)
         val mapping = withContext(Dispatchers.IO) {
             archiveFile()?.let { archive ->
-                parseMappings(archive, anilistId, episodeNumbers)
+                readMappings(archive, Lookup(anilistId, episodeNumbers))
             }.orEmpty()
         }
         if (mapping.isEmpty()) {
@@ -86,6 +104,32 @@ internal class AniBridgeEpisodeMappingClient(
         return resolved
     }
 
+    /** L'archivio è grande: le ricerche arrivate insieme si risolvono con un'unica lettura. */
+    private suspend fun readMappings(archive: File, lookup: Lookup): Map<Int, TmdbAnimeEpisodeReference> {
+        waitingLookups += lookup
+        parseMutex.withLock {
+            if (!lookup.mapping.isCompleted) {
+                val batch = generateSequence { waitingLookups.poll() }.toList()
+                val mappings = parseMappings(archive, batch)
+                batch.forEach { it.mapping.complete(mappings[it].orEmpty()) }
+            }
+        }
+        return lookup.mapping.await()
+    }
+
+    private fun refreshInBackground(directory: File, archive: File) {
+        if (System.currentTimeMillis() - lastRefreshAt < REFRESH_RETRY_MS) return
+        if (!refreshRunning.compareAndSet(false, true)) return
+        lastRefreshAt = System.currentTimeMillis()
+        refreshScope.launch {
+            try {
+                downloadArchive(directory, archive)
+            } finally {
+                refreshRunning.set(false)
+            }
+        }
+    }
+
     private suspend fun archiveFile(): File? {
         val directory = cacheDirectory() ?: run {
             MetadataLog.warning(SOURCE, "Archivio mappature non disponibile", mapOf("motivo" to "cache_non_configurata"))
@@ -106,6 +150,10 @@ internal class AniBridgeEpisodeMappingClient(
                         "eta_archivio_ms" to (System.currentTimeMillis() - archive.lastModified()).coerceAtLeast(0L),
                     ),
                 )
+                return@withLock archive
+            }
+            if (archive.isUsableWhileRefreshing()) {
+                refreshInBackground(directory, archive)
                 return@withLock archive
             }
             MetadataLog.info(
@@ -175,14 +223,7 @@ internal class AniBridgeEpisodeMappingClient(
                 return null
             }
             if (StreamCenterPlugin.completeResetInProgress) return null
-            if (archive.exists() && !archive.delete()) {
-                MetadataLog.error(
-                    SOURCE,
-                    "Aggiornamento archivio mappature non riuscito",
-                    mapOf("motivo" to "sostituzione_archivio_non_riuscita"),
-                )
-                return null
-            }
+            // La sostituzione è immediata: chi sta leggendo la copia precedente può finire.
             if (!temporary.renameTo(archive)) {
                 temporary.copyTo(archive, overwrite = true)
             }
@@ -210,9 +251,8 @@ internal class AniBridgeEpisodeMappingClient(
 
     private fun parseMappings(
         archive: File,
-        anilistId: Int,
-        episodeNumbers: Set<Int>,
-    ): Map<Int, TmdbAnimeEpisodeReference> {
+        lookups: List<Lookup>,
+    ): Map<Lookup, Map<Int, TmdbAnimeEpisodeReference>> {
         val result = runCatching {
             archive.inputStream().buffered().use { input ->
                 ZipInputStream(input).use { zip ->
@@ -224,7 +264,7 @@ internal class AniBridgeEpisodeMappingClient(
                         emptyMap()
                     } else {
                         JsonReader(InputStreamReader(zip, Charsets.UTF_8)).use { reader ->
-                            readProvenance(reader, anilistId, episodeNumbers)
+                            readProvenance(reader, lookups)
                         }
                     }
                 }
@@ -235,7 +275,7 @@ internal class AniBridgeEpisodeMappingClient(
                 source = SOURCE,
                 action = "Lettura archivio mappature non riuscita",
                 error = error,
-                details = mapOf("id_anilist" to anilistId, "episodi_richiesti" to episodeNumbers.size),
+                details = mapOf("anime_richiesti" to lookups.size),
             )
             emptyMap()
         }
@@ -243,9 +283,8 @@ internal class AniBridgeEpisodeMappingClient(
             SOURCE,
             "Archivio mappature elaborato",
             mapOf(
-                "id_anilist" to anilistId,
-                "episodi_richiesti" to episodeNumbers.size,
-                "mappature_trovate" to mappings.size,
+                "anime_richiesti" to lookups.size,
+                "mappature_trovate" to mappings.values.sumOf { it.size },
             ),
         )
         return mappings
@@ -253,16 +292,15 @@ internal class AniBridgeEpisodeMappingClient(
 
     private fun readProvenance(
         reader: JsonReader,
-        anilistId: Int,
-        episodeNumbers: Set<Int>,
-    ): Map<Int, TmdbAnimeEpisodeReference> {
+        lookups: List<Lookup>,
+    ): Map<Lookup, Map<Int, TmdbAnimeEpisodeReference>> {
         var dictionary: ProvenanceDictionary? = null
         reader.beginObject()
         while (reader.hasNext()) {
             when (reader.nextName()) {
                 "dict" -> dictionary = readDictionary(reader)
                 "mappings" -> return dictionary?.let {
-                    readMappings(reader, it, anilistId, episodeNumbers)
+                    readMappings(reader, it, lookups)
                 } ?: run {
                     reader.skipValue()
                     emptyMap()
@@ -325,18 +363,19 @@ internal class AniBridgeEpisodeMappingClient(
     private fun readMappings(
         reader: JsonReader,
         dictionary: ProvenanceDictionary,
-        anilistId: Int,
-        episodeNumbers: Set<Int>,
-    ): Map<Int, TmdbAnimeEpisodeReference> {
-        val anilistIndex = dictionary.descriptors.indexOfFirst {
-            it.equals("anilist:$anilistId", ignoreCase = true)
+        lookups: List<Lookup>,
+    ): Map<Lookup, Map<Int, TmdbAnimeEpisodeReference>> {
+        val lookupsByDescriptor = lookups.groupBy { "anilist:${it.anilistId}" }
+        val lookupsByIndex = HashMap<Int, List<Lookup>>()
+        dictionary.descriptors.forEachIndexed { index, descriptor ->
+            lookupsByDescriptor[descriptor.lowercase()]?.let { lookupsByIndex.putIfAbsent(index, it) }
         }
-        if (anilistIndex < 0) {
+        if (lookupsByIndex.isEmpty()) {
             reader.skipValue()
             return emptyMap()
         }
 
-        val candidates = linkedMapOf<Int, MutableSet<TmdbAnimeEpisodeReference>>()
+        val candidates = lookups.associateWith { linkedMapOf<Int, MutableSet<TmdbAnimeEpisodeReference>>() }
         reader.beginArray()
         while (reader.hasNext()) {
             var sourceIndex: Int? = null
@@ -358,45 +397,30 @@ internal class AniBridgeEpisodeMappingClient(
             if (!isPresent || sourceIndex == null || targetIndex == null) continue
             val sourceDescriptor = dictionary.descriptors.getOrNull(sourceIndex) ?: continue
             val targetDescriptor = dictionary.descriptors.getOrNull(targetIndex) ?: continue
-            when {
-                sourceIndex == anilistIndex -> {
-                    parseTmdbDescriptor(targetDescriptor)?.let { tmdb ->
-                        rangeIndexes.forEach { rangeIndex ->
-                            dictionary.ranges.getOrNull(rangeIndex)?.let { range ->
-                                addPairs(
-                                    candidates = candidates,
-                                    sourceRange = range.source,
-                                    targetRange = range.target,
-                                    tmdbId = tmdb.first,
-                                    season = tmdb.second,
-                                    episodeNumbers = episodeNumbers,
-                                )
-                            }
-                        }
-                    }
-                }
-                targetIndex == anilistIndex -> {
-                    parseTmdbDescriptor(sourceDescriptor)?.let { tmdb ->
-                        rangeIndexes.forEach { rangeIndex ->
-                            dictionary.ranges.getOrNull(rangeIndex)?.let { range ->
-                                addPairs(
-                                    candidates = candidates,
-                                    sourceRange = range.target,
-                                    targetRange = range.source,
-                                    tmdbId = tmdb.first,
-                                    season = tmdb.second,
-                                    episodeNumbers = episodeNumbers,
-                                )
-                            }
-                        }
+            fun collect(wanted: List<Lookup>, tmdbDescriptor: String, isReversed: Boolean) {
+                val (tmdbId, season) = parseTmdbDescriptor(tmdbDescriptor) ?: return
+                for (range in rangeIndexes.mapNotNull(dictionary.ranges::getOrNull)) {
+                    for (lookup in wanted) {
+                        addPairs(
+                            candidates = candidates.getValue(lookup),
+                            sourceRange = if (isReversed) range.target else range.source,
+                            targetRange = if (isReversed) range.source else range.target,
+                            tmdbId = tmdbId,
+                            season = season,
+                            episodeNumbers = lookup.episodeNumbers,
+                        )
                     }
                 }
             }
+            lookupsByIndex[sourceIndex]?.let { collect(it, targetDescriptor, isReversed = false) }
+            lookupsByIndex[targetIndex]?.let { collect(it, sourceDescriptor, isReversed = true) }
         }
         reader.endArray()
-        return candidates.mapNotNull { (episode, references) ->
-            references.singleOrNull()?.let { episode to it }
-        }.toMap()
+        return candidates.mapValues { (_, episodes) ->
+            episodes.mapNotNull { (episode, references) ->
+                references.singleOrNull()?.let { episode to it }
+            }.toMap()
+        }
     }
 
     private fun readActiveRangeIndexes(
@@ -476,6 +500,10 @@ internal class AniBridgeEpisodeMappingClient(
         return EpisodeNumberRange(start, end)
     }
 
+    private fun File.isUsableWhileRefreshing(): Boolean =
+        isFile && length() >= MIN_ARCHIVE_SIZE_BYTES &&
+            System.currentTimeMillis() - lastModified() in 0..STALE_ARCHIVE_MAX_AGE_MS
+
     private fun File.isFresh(): Boolean {
         if (!isFile || length() < MIN_ARCHIVE_SIZE_BYTES) return false
         val age = System.currentTimeMillis() - lastModified()
@@ -541,6 +569,8 @@ internal class AniBridgeEpisodeMappingClient(
         const val ARCHIVE_TIMEOUT_SECONDS = 30L
         const val MIN_ARCHIVE_SIZE_BYTES = 100_000L
         const val ARCHIVE_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+        const val STALE_ARCHIVE_MAX_AGE_MS = 14L * ARCHIVE_MAX_AGE_MS
+        const val REFRESH_RETRY_MS = 10L * 60L * 1000L
         val TMDB_DESCRIPTOR = Regex("""tmdb_show:(\d+):s(\d+)""", RegexOption.IGNORE_CASE)
         val RANGE = Regex("""(\d+)(?:-(\d*)?)?""")
     }

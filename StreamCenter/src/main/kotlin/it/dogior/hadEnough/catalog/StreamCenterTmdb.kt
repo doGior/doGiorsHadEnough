@@ -7,6 +7,7 @@ import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.newMovieSearchResponse
 import com.lagradost.cloudstream3.newTvSeriesSearchResponse
+import it.dogior.hadEnough.tmdb.StreamCenterTmdbAccess
 import it.dogior.hadEnough.tmdb.StreamCenterTmdbApiClient
 import it.dogior.hadEnough.tmdb.StreamCenterTmdbUserAgent
 import it.dogior.hadEnough.tmdb.TmdbApiMapping
@@ -39,7 +40,7 @@ internal class StreamCenterTmdbCatalog(
     private val englishTitleCache = ConcurrentHashMap<String, String>()
 
     suspend fun resolveAnimeIds(titles: List<String>, year: Int?, isMovie: Boolean): List<Int> {
-        if (year == null) return emptyList()
+        if (year == null || !StreamCenterTmdbAccess.isEnabled()) return emptyList()
         val candidates = titles.map(String::trim).filter(String::isNotBlank).distinct()
         val kind = if (isMovie) "movie" else "tv"
         if (StreamCenterTmdbApiClient.isActive()) apiAnimeIds(candidates, year, kind)?.let { return it }
@@ -115,6 +116,14 @@ internal class StreamCenterTmdbCatalog(
             ?: return null
         val cacheKey = "$normalizedType:$normalizedId"
         englishTitleCache[cacheKey]?.let { return it }
+        if (!StreamCenterTmdbAccess.isEnabled()) return null
+        StreamCenterTmdbApiClient.get("$normalizedType/$normalizedId", mapOf("language" to "en-US"))
+            ?.let { json -> json.optString(if (normalizedType == "tv") "name" else "title").trim() }
+            ?.takeIf(String::isNotBlank)
+            ?.let { title ->
+                englishTitleCache[cacheKey] = title
+                return title
+            }
         val title = extractTmdbPageTitle(
             document("$TMDB_BASE_URL/$normalizedType/$normalizedId?language=en-US"),
         ).takeIf(String::isNotBlank) ?: return null
@@ -176,6 +185,7 @@ internal class StreamCenterTmdbCatalog(
     }
 
     suspend fun recommendations(api: MainAPI, mediaUrl: String, showScore: Boolean): List<SearchResponse> {
+        if (!StreamCenterTmdbAccess.isEnabled()) return emptyList()
         val mediaMatch = MEDIA_PATH_REGEX.find(mediaUrl) ?: return emptyList()
         val mediaPath = "/${mediaMatch.groupValues[1].lowercase(Locale.ROOT)}/${mediaMatch.groupValues[2]}"
         if (StreamCenterTmdbApiClient.isActive()) {
@@ -191,6 +201,7 @@ internal class StreamCenterTmdbCatalog(
     }
 
     private suspend fun document(url: String, search: Boolean = false): Document {
+        StreamCenterTmdbAccess.requireEnabled()
         val html = StreamCenterHostGate.request(url) {
             app.get(url, headers = StreamCenterTmdbUserAgent.webHeaders(if (search) tmdbSearchHeaders(headers) else headers))
         }.text
@@ -296,11 +307,12 @@ internal class StreamCenterTmdbCatalog(
             return score
         }
         StreamCenterTmdbScores.cached(card.url)?.let { return it }
-        StreamCenterTmdbScores.fetchLater(card.url) { remoteScore(card) }
+        if (StreamCenterTmdbAccess.isEnabled()) StreamCenterTmdbScores.fetchLater(card.url) { remoteScore(card) }
         return null
     }
 
     private suspend fun remoteScore(card: CatalogCard): Score? {
+        StreamCenterTmdbAccess.requireEnabled()
         val html = StreamCenterHostGate.request(card.ratingDetailsUrl) {
             app.get(
                 card.ratingDetailsUrl,

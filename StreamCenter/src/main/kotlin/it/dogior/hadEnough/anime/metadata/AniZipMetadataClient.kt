@@ -1,7 +1,9 @@
 package it.dogior.hadEnough.anime.metadata
 
+import it.dogior.hadEnough.cache.ExpiringCache
 import it.dogior.hadEnough.model.AniZipEpisodeCatalog
 import it.dogior.hadEnough.model.AniZipEpisodeMetadata
+import it.dogior.hadEnough.util.SharedRequests
 import it.dogior.hadEnough.util.optNullableInt
 import it.dogior.hadEnough.util.optNullableString
 import it.dogior.hadEnough.util.parseMetadataDate
@@ -10,10 +12,20 @@ import org.json.JSONObject
 internal class AniZipMetadataClient(
     private val httpClient: AnimeMetadataHttpClient,
 ) {
+    private val catalogs = ExpiringCache<String, AniZipEpisodeCatalog>(maxEntries = 64, ttlMillis = 10 * 60_000L)
+    private val runningRequests = SharedRequests<String, AniZipEpisodeCatalog>()
+
     suspend fun fetch(anilistId: Int?, malId: Int?): AniZipEpisodeCatalog {
         val lookup = anilistId?.let { "anilist_id=$it" }
             ?: malId?.let { "mal_id=$it" }
             ?: return AniZipEpisodeCatalog()
+        catalogs[lookup]?.let { return it }
+        return runningRequests.run(lookup) {
+            request(lookup, anilistId, malId)?.also { catalogs.put(lookup, it) } ?: AniZipEpisodeCatalog()
+        }
+    }
+
+    private suspend fun request(lookup: String, anilistId: Int?, malId: Int?): AniZipEpisodeCatalog? {
         val details = mapOf("id_anilist" to anilistId, "id_myanimelist" to malId)
         val text = httpClient.getText(
             url = "$API_URL?$lookup",
@@ -21,10 +33,10 @@ internal class AniZipMetadataClient(
             source = SOURCE,
             operation = "Mappature AniZip",
             details = details,
-        ) ?: return AniZipEpisodeCatalog()
+        ) ?: return null
         val root = runCatching { JSONObject(text) }.getOrElse { error ->
             MetadataLog.failure(SOURCE, "Mappature AniZip non valide", error, details)
-            return AniZipEpisodeCatalog()
+            return null
         }
         return parseMappings(root).also { catalog ->
             MetadataLog.info(

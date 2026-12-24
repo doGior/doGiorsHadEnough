@@ -28,7 +28,7 @@ internal class StreamCenterLocalSyncManager(
         val sessionListener = loggingListener()
         sessionListener.onStateChanged(
             StreamCenterLocalSyncState.PREPARING,
-            "Preparazione di ${categories.joinToString(", ") { it.title.lowercase() }}",
+            "Preparazione di ${categories.joinToString(", ") { it.title.replaceFirstChar { c -> c.lowercase() } }}",
         )
         launchSession(
             sessionCancellation = sessionCancellation,

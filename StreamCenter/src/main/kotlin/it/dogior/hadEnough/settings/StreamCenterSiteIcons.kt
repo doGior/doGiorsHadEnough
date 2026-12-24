@@ -71,7 +71,7 @@ internal object StreamCenterSiteIcons {
         return href.endsWith(".svg") || type.contains("svg")
     }
 
-    private fun origin(siteUrl: String): String? = runCatching {
+    internal fun origin(siteUrl: String): String? = runCatching {
         val uri = URI(siteUrl.trim())
         val scheme = uri.scheme?.lowercase(Locale.ROOT)
         if ((scheme != "https" && scheme != "http") || uri.host.isNullOrBlank()) return@runCatching null

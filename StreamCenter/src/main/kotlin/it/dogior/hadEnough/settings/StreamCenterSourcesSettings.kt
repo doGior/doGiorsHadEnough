@@ -13,6 +13,8 @@ import it.dogior.hadEnough.tmdb.TmdbLogoDrawable
 import it.dogior.hadEnough.tmdb.TmdbVerifyResult
 import it.dogior.hadEnough.extensions.InstalledExtensionSources
 import it.dogior.hadEnough.extensions.StreamCenterPriSynx
+import it.dogior.hadEnough.mihon.MihonSettings
+import it.dogior.hadEnough.localsync.StreamCenterLocalSyncCategory
 import it.dogior.hadEnough.torrent.StreamCenterTorrentPreferences
 import it.dogior.hadEnough.util.StreamCenterVpnGuard
 
@@ -33,7 +35,6 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.edit
-import com.lagradost.cloudstream3.utils.ImageLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -66,6 +67,7 @@ class StreamCenterSourcesSettingsFragment : StreamCenterSupportSettingsFragment(
     private companion object {
         const val STREMIO_CATEGORY_KEY = "stremio"
         const val EXTENSIONS_CATEGORY_KEY = "installed-extensions"
+        const val MIHON_CATEGORY_KEY = "mihon"
         const val TMDB_LOGO_HEIGHT_DP = 20
     }
 
@@ -81,7 +83,6 @@ class StreamCenterSourcesSettingsFragment : StreamCenterSupportSettingsFragment(
     )
 
     private val rows = mutableListOf<SourceRowState>()
-    private val preloadedSourceIconUrls = mutableSetOf<String>()
     private val sourceCategories = listOf(
         SourceCategory("anime", "Anime", "🎌", COLOR_ACCENT),
         SourceCategory("tv", "Serie TV / Film", "📺", COLOR_ACCENT),
@@ -144,25 +145,37 @@ class StreamCenterSourcesSettingsFragment : StreamCenterSupportSettingsFragment(
         content.addView(animeAudioPreferenceRow())
         content.addView(switchRow(
             title = "Riproduzione con un tasto",
-            summary = "In prova · impara quali fonti partono meglio, avvia subito la più affidabile",
+            summary = "Avvia subito la fonte più affidabile",
             checked = StreamCenterPlugin.isOneTapPlaybackEnabled(sharedPref),
             defaultChecked = StreamCenterPlugin.isOneTapPlaybackEnabled(null),
-            accent = COLOR_EXPERIMENTAL,
-            icon = "🧪",
+            accent = COLOR_ACCENT,
+            icon = "▶️",
         ) { enabled ->
             sharedPref?.edit { putBoolean(StreamCenterPlugin.PREF_ONE_TAP_PLAYBACK, enabled) }
             saveToast(if (enabled) "Vale dal prossimo video che apri" else "Riproduzione con un tasto disattivata")
+        })
+        content.addView(switchRow(
+            title = "Nascondi fonti doppie",
+            summary = "Mostra ogni video una volta sola",
+            checked = InstalledExtensionSources.hidesDuplicates(sharedPref),
+            defaultChecked = InstalledExtensionSources.hidesDuplicates(null),
+            accent = COLOR_ACCENT,
+            icon = "⧉",
+        ) { enabled ->
+            sharedPref?.edit { putBoolean(InstalledExtensionSources.PREF_HIDE_DUPLICATES, enabled) }
         })
         content.addView(playbackRankingCard())
 
         content.addView(sectionHeading("TMDB"))
         content.addView(tmdbCredentialRow())
         content.addView(tmdbUserAgentRow())
-
-        content.addView(sectionHeading("Ricerca"))
         content.addView(switchRow(
-            title = "Cerca su TMDB se non ci sono risultati",
-            summary = "Estende la ricerca generale",
+            title = "Cerca su TMDB se manca il titolo esatto",
+            summary = if (StreamCenterTmdbCredential.isActive(sharedPref)) {
+                "Estende la ricerca generale"
+            } else {
+                "Richiede la chiave API TMDB"
+            },
             checked = StreamCenterPlugin.isTmdbSearchFallbackEnabled(sharedPref),
             defaultChecked = StreamCenterPlugin.isTmdbSearchFallbackEnabled(null),
             accent = COLOR_ACCENT,
@@ -268,7 +281,6 @@ class StreamCenterSourcesSettingsFragment : StreamCenterSupportSettingsFragment(
             touchTarget = motionTarget,
             onClick = onClick,
         )
-        row.summary?.alpha = 0.82f
         return SourceActionCard(row.view, row.badge ?: error("Icona mancante"))
     }
 
@@ -288,7 +300,7 @@ class StreamCenterSourcesSettingsFragment : StreamCenterSupportSettingsFragment(
         }.drivenByRow()
         actionCard = sourceActionCard(
             title = "Aggiornamento automatico",
-            summary = "Rileva automaticamente il nuovo indirizzo delle fonti e lo salva",
+            summary = "Segue i siti quando cambiano indirizzo",
             accent = COLOR_ACCENT,
             icon = "🔄",
             trailing = toggle,
@@ -341,7 +353,7 @@ class StreamCenterSourcesSettingsFragment : StreamCenterSupportSettingsFragment(
                     fallback = "\uD83D\uDD0C",
                     accent = COLOR_STREMIO,
                     contentDescription = "Icona di Stremio",
-                    websiteUrl = STREMIO_WEBSITE_URL,
+                    bundledLogo = "stremio",
                     size = 36,
                     marginEnd = 10,
                 ),
@@ -470,9 +482,9 @@ class StreamCenterSourcesSettingsFragment : StreamCenterSupportSettingsFragment(
     private fun tmdbCredentialSummary(): String {
         val credential = StreamCenterTmdbCredential.read(sharedPref)
         return when {
-            credential == null -> "Non impostata · uso il sito"
-            StreamCenterTmdbCredential.isInvalid(sharedPref) -> "Non valida · uso il sito"
-            else -> "Attiva (${credential.kind.label}) · uso l'API ufficiale"
+            credential == null -> "Non impostata · metadati TMDB spenti, uso quelli delle fonti"
+            StreamCenterTmdbCredential.isInvalid(sharedPref) -> "Non valida · metadati TMDB spenti, uso quelli delle fonti"
+            else -> "Attiva (${credential.kind.label}) · metadati da TMDB"
         }
     }
 
@@ -572,7 +584,10 @@ class StreamCenterSourcesSettingsFragment : StreamCenterSupportSettingsFragment(
         val container = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(10), dp(20), 0)
-            addView(bodyText("Usa la tua chiave personale: resta solo su questo dispositivo e non viene inclusa in backup o sincronizzazioni."))
+            addView(bodyText("Senza chiave StreamCenter non usa TMDB: titoli, trame, immagini ed episodi arrivano dalle fonti (StreamingCommunity, AniList…). Con la chiave le schede si arricchiscono con i dati di TMDB."))
+            addView(bodyText("Usa la tua chiave personale: viene salvata su questo dispositivo e non finisce nei backup. Puoi trasferirla su un altro dispositivo con Sync tra dispositivi, scegliendo «${StreamCenterLocalSyncCategory.ACCOUNTS.title}».").apply {
+                layoutParams = verticalParams(top = 8)
+            })
             addView(input.apply { (layoutParams as? LinearLayout.LayoutParams)?.topMargin = dp(10) })
             addView(bodyText("Come ottenerla: ${TmdbAttribution.API_SETTINGS_URL}").apply {
                 layoutParams = verticalParams(top = 10)
@@ -805,7 +820,7 @@ class StreamCenterSourcesSettingsFragment : StreamCenterSupportSettingsFragment(
                         if (!StreamCenterPlugin.replaceStremioAddon(sharedPref, addon, replacement)) {
                             dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
                             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled = true
-                            input.error = "Esiste gia un add-on con questo ID"
+                            input.error = "Esiste già un add-on con questo ID"
                             return@withContext
                         }
                         renderRows()
@@ -836,7 +851,7 @@ class StreamCenterSourcesSettingsFragment : StreamCenterSupportSettingsFragment(
                     if (!StreamCenterPlugin.replaceStremioAddon(sharedPref, addon, replacement)) {
                         button.isEnabled = true
                         button.text = OVERFLOW_SYMBOL
-                        saveToast("Il manifest aggiornato usa un ID gia configurato")
+                        saveToast("Il manifest aggiornato usa un ID già configurato")
                         return@withContext
                     }
                     renderRows()
@@ -910,11 +925,11 @@ class StreamCenterSourcesSettingsFragment : StreamCenterSupportSettingsFragment(
         stremioCategoryStatusView = null
         container.addView(sectionHeading("Siti", topMargin = 0))
         sourceCategories.forEach { category -> categoryCard(category.key)?.let(container::addView) }
+        container.addView(torrentCard())
         container.addView(sectionHeading("Altre fonti"))
-        listOf(STREMIO_CATEGORY_KEY, EXTENSIONS_CATEGORY_KEY).forEach { key ->
+        listOf(EXTENSIONS_CATEGORY_KEY, MIHON_CATEGORY_KEY, STREMIO_CATEGORY_KEY).forEach { key ->
             categoryCard(key)?.let(container::addView)
         }
-        container.addView(torrentCard())
         restorePendingCategoryFocus(container)
     }
 
@@ -945,6 +960,37 @@ class StreamCenterSourcesSettingsFragment : StreamCenterSupportSettingsFragment(
         addView(header.view)
     }
 
+    private fun mihonCard(): LinearLayout = categoryContainer(COLOR_MIHON).apply {
+        val repos = MihonSettings.repos().size
+        val installed = MihonSettings.installed()
+        val active = installed.count { MihonSettings.isEnabled(it.pkg) }
+        val status = counterText(
+            when {
+                repos == 0 -> "Nessun catalogo"
+                installed.isEmpty() -> "$repos ${if (repos == 1) "catalogo" else "cataloghi"}, nessuna estensione"
+                else -> "$active/${installed.size} estensioni attive"
+            },
+        )
+        val arrow = chevron(COLOR_MIHON)
+        val header = categoryHeaderRow(
+            title = "Mihon",
+            summaryView = status,
+            icon = "\uD83D\uDCD6",
+            accent = COLOR_MIHON,
+            trailingViews = listOf(arrow),
+            leadingBadge = siteIconBadge(
+                fallback = "\uD83D\uDCD6",
+                accent = COLOR_MIHON,
+                contentDescription = "Icona di Mihon",
+                bundledLogo = "mihon",
+                size = 36,
+                marginEnd = 10,
+            ),
+        ) { openScreen(StreamCenterMihonSettingsFragment(), "StreamCenterMihonSettings") }
+        header.view.tag = "source-category-header:$MIHON_CATEGORY_KEY"
+        addView(header.view)
+    }
+
     private fun torrentStatus(): String {
         if (!StreamCenterPlugin.isTorrentEnabled(sharedPref)) return "Disattivati"
         val active = StreamCenterTorrentPreferences.enabledDomains(sharedPref).size
@@ -956,6 +1002,7 @@ class StreamCenterSourcesSettingsFragment : StreamCenterSupportSettingsFragment(
         val card = when (key) {
             STREMIO_CATEGORY_KEY -> stremioAddonsCategoryCard()
             EXTENSIONS_CATEGORY_KEY -> installedExtensionsCategoryCard()
+            MIHON_CATEGORY_KEY -> mihonCard()
             else -> {
                 val category = sourceCategories.firstOrNull { it.key == key } ?: return null
                 val categoryRows = rows.filter { it.source.category == key }
@@ -1140,46 +1187,9 @@ class StreamCenterSourcesSettingsFragment : StreamCenterSupportSettingsFragment(
     }
 
     private fun preloadStreamingSourceIcons() {
-        if (!StreamCenterVpnGuard.canUseInternet(sharedPref)) return
-        val container = sourceIconPreloadContainer ?: return
-        val generation = ++sourceIconPreloadGeneration
-
-        StreamCenterPlugin.getStremioAddons(sharedPref)
-            .mapNotNull(StreamCenterStremioAddon::logoUrl)
-            .distinct()
-            .forEach { iconUrl -> preloadSourceIcon(container, iconUrl) }
-
-        val sourceUrls = (listOf(STREMIO_WEBSITE_URL) + rows.map(SourceRowState::url))
-            .filter(String::isNotBlank)
-            .filterNot(StreamCenterBundledLogos::covers)
-            .distinct()
-        CoroutineScope(Dispatchers.IO).launch {
-            sourceUrls.forEach { sourceUrl ->
-                launch {
-                    val iconUrl = StreamCenterSiteIcons.resolve(sourceUrl) ?: return@launch
-                    withContext(Dispatchers.Main) {
-                        if (
-                            !isAdded ||
-                            generation != sourceIconPreloadGeneration ||
-                            sourceIconPreloadContainer !== container
-                        ) {
-                            return@withContext
-                        }
-                        preloadSourceIcon(container, iconUrl)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun preloadSourceIcon(container: FrameLayout, iconUrl: String) {
-        if (!StreamCenterVpnGuard.canUseInternet(sharedPref)) return
-        if (!preloadedSourceIconUrls.add(iconUrl)) return
-        val preloadView = ImageView(requireContext()).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(42), dp(42))
-        }
-        container.addView(preloadView)
-        ImageLoader.run { preloadView.loadImage(iconUrl) }
+        if (sourceIconPreloadContainer == null) return
+        ++sourceIconPreloadGeneration
+        StreamCenterIconStore.preloadAll(sharedPref)
     }
 
     private fun sourceRow(
@@ -1390,14 +1400,12 @@ class StreamCenterSourcesSettingsFragment : StreamCenterSupportSettingsFragment(
 
     override fun onDestroyView() {
         sourceIconPreloadGeneration += 1
-        sourceIconPreloadContainer?.removeAllViews()
         stremioManifestRefreshNoticeView?.removeCallbacks(fadeStremioManifestRefreshNotice)
         stremioManifestRefreshNoticeView?.animate()?.cancel()
         categoryStatusViews.clear()
         rowsContainer = null
         tmdbUserAgentSummaryView = null
         sourceIconPreloadContainer = null
-        preloadedSourceIconUrls.clear()
         stremioManifestRefreshNoticeView = null
         stremioCategoryStatusView = null
         super.onDestroyView()

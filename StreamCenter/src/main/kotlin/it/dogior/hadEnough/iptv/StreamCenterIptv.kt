@@ -78,7 +78,7 @@ object StreamCenterIptv {
                     semaphore.withPermit {
                         val channel = channelsById[id]
                         if (channel == null) {
-                            val result = ChannelTestResult(id, id.substringAfter(':'), false, "Non piu in lista")
+                            val result = ChannelTestResult(id, id.substringAfter(':'), false, "Non più in lista")
                             onProgress(ChannelTestProgress(id, result.name, false, result))
                             return@withPermit result
                         }

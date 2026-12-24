@@ -1,5 +1,6 @@
 package it.dogior.hadEnough.anime.metadata
 
+import it.dogior.hadEnough.tmdb.StreamCenterTmdbAccess
 import it.dogior.hadEnough.tmdb.StreamCenterTmdbUserAgent
 
 import com.lagradost.cloudstream3.app
@@ -307,7 +308,8 @@ internal class TmdbAnimeEpisodeMetadataClient(
         } else {
             null
         }
-        val episodes = apiEpisodes ?: scrapeSeason(tmdbId, season, details)
+        val episodes = apiEpisodes
+            ?: if (StreamCenterTmdbAccess.isEnabled()) scrapeSeason(tmdbId, season, details) else emptyList()
         if (episodes.isNotEmpty()) seasonCache.put(cacheKey, episodes)
         return episodes
     }

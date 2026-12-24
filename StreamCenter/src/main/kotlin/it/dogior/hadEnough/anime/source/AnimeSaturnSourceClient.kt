@@ -28,8 +28,10 @@ internal class AnimeSaturnSourceClient(
     suspend fun fetchSources(
         metadata: StreamCenterMetadata,
         anilistMetadata: AnilistMetadata?,
-        syncIds: List<AnimeSyncIds>,
+        knownSyncIds: List<AnimeSyncIds>,
+        pendingKitsuId: suspend () -> Int? = { null },
     ): List<AnimeSaturnTitleSources> {
+        var syncIds = knownSyncIds
         if (syncIds.isEmpty()) {
             AnimeSourceLog.warning(SOURCE_NAME, "Ricerca sorgenti ignorata: identificativi assenti")
             return emptyList()
@@ -76,6 +78,12 @@ internal class AnimeSaturnSourceClient(
             "Dettagli candidati completati",
             mapOf("dettagli_con_episodi" to pageData.size),
         )
+        // L'ID Kitsu arriva in parallelo: si aspetta solo se può riconoscere una pagina ancora incerta.
+        if (pageData.any { page -> page.kitsuId != null && syncIds.none { page.matches(it) } }) {
+            pendingKitsuId()?.let { kitsuId ->
+                syncIds = syncIds.map { if (it.kitsuId == null) it.copy(kitsuId = kitsuId) else it }
+            }
+        }
         val exactTitleKeys = exactAnimeTitleKeys(metadata, anilistMetadata)
 
         val resolvedSources = syncIds.mapNotNull { sync ->
@@ -84,7 +92,7 @@ internal class AnimeSaturnSourceClient(
                 if (syncIds.size > 1) {
                     AnimeSourceLog.warning(
                         SOURCE_NAME,
-                        "Fallback titolo non applicato: piu identificativi disponibili",
+                        "Fallback titolo non applicato: più identificativi disponibili",
                     )
                     return@mapNotNull null
                 }

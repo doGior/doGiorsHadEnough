@@ -5,6 +5,7 @@ import it.dogior.hadEnough.util.StreamCenterDevice
 import it.dogior.hadEnough.util.StreamCenterLogger
 import it.dogior.hadEnough.util.StreamCenterVpnGuard
 import it.dogior.hadEnough.util.runCatchingCancellable
+import it.dogior.hadEnough.extensions.AppWindows
 import it.dogior.hadEnough.extensions.InstalledExtension
 import it.dogior.hadEnough.extensions.InstalledExtensionLogos
 import it.dogior.hadEnough.extensions.StreamCenterOptionalExtension
@@ -41,6 +42,7 @@ import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -185,6 +187,30 @@ internal class SettingsRowLayout(context: Context) : LinearLayout(context) {
             appliedTopMargin = params.topMargin
         }
         return requestedTopMargin ?: 0
+    }
+
+    /** Switches and buttons inside the row that the remote control can reach, from left to right. */
+    private fun innerControls(): List<View> = getFocusables(View.FOCUS_RIGHT).filter { it !== this }
+
+    // Android never moves the focus from a view to one drawn inside it, so with the remote control the
+    // buttons of a clickable row would be unreachable: right enters the row, left goes back to it.
+    override fun focusSearch(direction: Int): View? =
+        (if (direction == View.FOCUS_RIGHT) innerControls().firstOrNull() else null) ?: super.focusSearch(direction)
+
+    override fun focusSearch(focused: View?, direction: Int): View? {
+        if (direction == View.FOCUS_LEFT || direction == View.FOCUS_RIGHT) {
+            val controls = innerControls()
+            val index = controls.indexOf(focused)
+            if (index >= 0) {
+                val target = when {
+                    direction == View.FOCUS_RIGHT -> controls.getOrNull(index + 1)
+                    index > 0 -> controls[index - 1]
+                    else -> this.takeIf { isFocusable }
+                }
+                if (target != null) return target
+            }
+        }
+        return super.focusSearch(focused, direction)
     }
 }
 
@@ -526,7 +552,7 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
         private const val SETTINGS_ROW_HEIGHT_DP = 64
         private const val SETTINGS_ROW_RADIUS_DP = 14
         private const val SETTINGS_ROW_JOINED_RADIUS_DP = 4
-        private const val SETTINGS_ROW_ICON_DP = 36
+        private const val SETTINGS_ROW_ICON_DP = 40
         private const val SETTINGS_ROW_SPACING_DP = 10
         private const val SETTINGS_ROW_DISABLED_ALPHA = 0.5f
         private const val GRID_CARD_SPACING_DP = 10
@@ -534,7 +560,7 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
         private const val TV_DIALOG_WIDTH_FRACTION = 0.86f
         private const val SETTINGS_CATEGORY_HEIGHT_DP = 64
         private const val SETTINGS_CATEGORY_RADIUS_DP = 14
-        private const val SETTINGS_CATEGORY_ICON_DP = 36
+        private const val SETTINGS_CATEGORY_ICON_DP = 40
         private const val SETTINGS_DIALOG_TILE_HEIGHT_DP = 126
         private const val SUBMENU_SCREEN_HEIGHT_RATIO = 0.94f
         private const val CHEVRON_INITIAL_DELAY_MS = 1_800L
@@ -711,7 +737,7 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
     }
 
     private fun closeUnderlyingSheets(activity: Activity, ownWindows: Set<View>) {
-        windowRootViews()
+        AppWindows.roots()
             .filter { it !in ownWindows && it.isAttachedToWindow && it.context.hostActivity() === activity }
             .mapNotNull { it.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet) }
             .forEach { sheet ->
@@ -723,13 +749,6 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
                 }
             }
     }
-
-    private fun windowRootViews(): List<View> = runCatching {
-        val global = Class.forName("android.view.WindowManagerGlobal")
-        val instance = global.getMethod("getInstance").invoke(null)
-        val views = global.getDeclaredField("mViews").apply { isAccessible = true }.get(instance) as List<*>
-        views.toList().filterIsInstance<View>()
-    }.getOrDefault(emptyList())
 
     private tailrec fun Context.hostActivity(): Activity? = when (this) {
         is Activity -> this
@@ -939,12 +958,12 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
             gravity = Gravity.CENTER
             setPadding(dp(8), 0, dp(8), 0)
             contentDescription = "$label $value"
-            addView(bodyText(label, 8).apply {
+            addView(bodyText(label, 10).apply {
                 maxLines = 1
-                letterSpacing = 0.03f
+                letterSpacing = 0.02f
                 includeFontPadding = false
             })
-            addView(bodyText(value, 10).apply {
+            addView(bodyText(value, 11).apply {
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 includeFontPadding = false
@@ -1076,21 +1095,29 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
     }
 
     private fun styleDialogActionButtons(alertDialog: AlertDialog) {
-        alertDialog.getButton(DialogInterface.BUTTON_POSITIVE)?.let { button ->
-            val destructive = isDestructiveActionLabel(button.text?.toString())
-            styleDialogActionButton(button, if (destructive) COLOR_DANGER else COLOR_ACCENT, filled = true)
-        }
-        alertDialog.getButton(DialogInterface.BUTTON_NEUTRAL)?.let { button ->
-            styleDialogActionButton(button, COLOR_ACCENT, filled = false)
-        }
-        alertDialog.getButton(DialogInterface.BUTTON_NEGATIVE)?.let { button ->
-            styleDialogActionButton(button, COLOR_MUTED, filled = false)
-        }
+        styleDialogActionButtons(
+            positive = alertDialog.getButton(DialogInterface.BUTTON_POSITIVE),
+            neutral = alertDialog.getButton(DialogInterface.BUTTON_NEUTRAL),
+            negative = alertDialog.getButton(DialogInterface.BUTTON_NEGATIVE),
+        )
         val bar = listOf(DialogInterface.BUTTON_POSITIVE, DialogInterface.BUTTON_NEGATIVE, DialogInterface.BUTTON_NEUTRAL)
             .firstNotNullOfOrNull { alertDialog.getButton(it)?.parent as? androidx.appcompat.widget.ButtonBarLayout }
             ?: return
         bar.setAllowStacking(false)
         bar.doOnLayout { stackDialogButtonsIfCrowded(bar) }
+    }
+
+    protected fun styleDialogActionButtons(
+        positive: android.widget.Button?,
+        neutral: android.widget.Button?,
+        negative: android.widget.Button?,
+    ) {
+        positive?.let { button ->
+            val destructive = isDestructiveActionLabel(button.text?.toString())
+            styleDialogActionButton(button, if (destructive) COLOR_DANGER else COLOR_ACCENT, filled = true)
+        }
+        neutral?.let { styleDialogActionButton(it, COLOR_ACCENT, filled = false) }
+        negative?.let { styleDialogActionButton(it, COLOR_MUTED, filled = false) }
     }
 
     private fun stackDialogButtonsIfCrowded(bar: LinearLayout) {
@@ -1115,7 +1142,7 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
         }
     }
 
-    private fun styleDialogActionButton(button: android.widget.Button, accent: String, filled: Boolean) {
+    protected fun styleDialogActionButton(button: android.widget.Button, accent: String, filled: Boolean) {
         button.setAllCaps(false)
         button.typeface = Typeface.DEFAULT_BOLD
         button.textSize = 14f
@@ -1458,8 +1485,7 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
                 )
                 subtitle?.let {
                     addView(
-                        bodyText(it, 12).apply {
-                            alpha = 0.82f
+                        bodyText(it, 13).apply {
                             setPadding(dp(2), 0, dp(2), dp(6))
                             layoutParams = LinearLayout.LayoutParams(
                                 0,
@@ -1479,7 +1505,7 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
             setPadding(dp(2), dp(4), dp(2), dp(12))
 
             icon?.let {
-                addView(iconBadge(it, accent, size = 46, marginEnd = 12))
+                addView(iconBadge(it, accent, size = 48, marginEnd = 14))
             }
 
             val texts = LinearLayout(requireContext()).apply {
@@ -1494,7 +1520,7 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
                 }
             }
             eyebrow?.let {
-                texts.addView(counterText(it, 12).apply {
+                texts.addView(counterText(it, 13).apply {
                     typeface = Typeface.create(MEDIUM_FONT_FAMILY, Typeface.NORMAL)
                     setTextColor(Color.parseColor(COLOR_MUTED))
                     setPadding(0, 0, 0, dp(2))
@@ -1507,9 +1533,8 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
             if (titleEffect) applyTitleEffect(headerTitle, title, accent)
             texts.addView(headerTitle)
             subtitle?.let {
-                texts.addView(bodyText(it, 12).apply {
-                    alpha = 0.82f
-                    setPadding(0, dp(2), 0, 0)
+                texts.addView(bodyText(it, 13).apply {
+                    setPadding(0, dp(4), 0, 0)
                     if (centered) gravity = Gravity.CENTER
                 })
             }
@@ -1575,9 +1600,8 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
         }
     }
 
-    protected fun counterText(value: String, size: Int = 10): TextView {
-        return bodyText(value, size).apply {
-            alpha = 0.80f
+    protected fun counterText(value: String, size: Int = 11): TextView {
+        return bodyText(value, maxOf(size, 11)).apply {
             letterSpacing = 0.015f
         }
     }
@@ -1606,9 +1630,9 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
     protected fun chip(value: String, color: String = COLOR_ACCENT): TextView {
         return TextView(requireContext()).apply {
             text = value
-            textSize = 10f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor(tint(color, "C7")))
+            textSize = 11f
+            typeface = Typeface.create(MEDIUM_FONT_FAMILY, Typeface.NORMAL)
+            setTextColor(Color.parseColor(color))
             gravity = Gravity.CENTER
             setPadding(dp(9), dp(4), dp(9), dp(4))
             background = outlined(tint(color, "4D"), tint(color, "14"), 999)
@@ -1621,14 +1645,22 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
         size: Int = 40,
         marginEnd: Int = 0,
     ): TextView {
-        return TextView(requireContext()).apply {
+        return SettingsGlyphView(requireContext()).apply {
             text = emoji
-            textSize = if (size >= 44) 20f else 15f
+            // Icona vettoriale a metà del riquadro; testo (numeri, simboli senza icona) leggermente più piccolo.
+            glyphScale = 1f
+            if (StreamCenterIcons.hasIcon(emoji)) {
+                setTextSize(TypedValue.COMPLEX_UNIT_DIP, size * 0.5f)
+            } else {
+                textSize = if (size >= 44) 20f else 15f
+            }
+            typeface = Typeface.create(MEDIUM_FONT_FAMILY, Typeface.NORMAL)
+            setTextColor(Color.parseColor(accent))
             gravity = Gravity.CENTER
-            includeFontPadding = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             background = SettingsIconTileDrawable(
                 fillColor = Color.parseColor(if (accent == COLOR_ACCENT) COLOR_ACCENT_TILE else tint(accent, "2E")),
-                radius = dp(10).toFloat(),
+                radius = dp(if (size >= 44) 14 else 12).toFloat(),
             )
             layoutParams = LinearLayout.LayoutParams(dp(size), dp(size)).apply {
                 this.marginEnd = dp(marginEnd)
@@ -1637,9 +1669,10 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
     }
 
     protected fun chevron(accent: String): TextView {
-        return TextView(requireContext()).apply {
+        return SettingsGlyphView(requireContext()).apply {
             text = "›"
-            textSize = 24f
+            glyphScale = 1f
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18f)
             setTextColor(ColorStateList(
                 arrayOf(intArrayOf(android.R.attr.state_pressed), intArrayOf()),
                 intArrayOf(Color.parseColor(accent), Color.parseColor(tint(COLOR_MUTED, "B0"))),
@@ -1647,7 +1680,8 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
             gravity = Gravity.CENTER
             includeFontPadding = false
             contentDescription = "Apri sezione"
-            layoutParams = LinearLayout.LayoutParams(dp(28), dp(40)).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(48)).apply {
                 marginStart = dp(4)
             }
         }.also(chevronTargets::add)
@@ -1729,6 +1763,7 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
         accent = COLOR_ACCENT,
         contentDescription = "Logo di ${extension.name}",
         iconResolver = { InstalledExtensionLogos.resolve(extension) },
+        iconCacheKey = StreamCenterIconStore.extensionKey(extension.downloadUrl),
         showOnlyLoadedImage = true,
     )
 
@@ -1741,6 +1776,7 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
         size: Int = 36,
         marginEnd: Int = 12,
         iconResolver: (suspend () -> String?)? = null,
+        iconCacheKey: String? = null,
         showOnlyLoadedImage: Boolean = false,
         bundledLogo: String? = null,
     ): FrameLayout {
@@ -1780,53 +1816,51 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
                 }
             }
             addView(logoView)
-            (bundledLogo?.let(StreamCenterBundledLogos::named) ?: StreamCenterBundledLogos.bitmap(websiteUrl, iconUrl))?.let { bundled ->
-                logoView.setImageBitmap(bundled)
+            fun showIcon(bitmap: android.graphics.Bitmap) {
+                logoView.setImageBitmap(bitmap)
                 logoView.visibility = View.VISIBLE
                 fallbackView.visibility = View.INVISIBLE
+            }
+            (bundledLogo?.let(StreamCenterBundledLogos::named) ?: StreamCenterBundledLogos.bitmap(websiteUrl, iconUrl))?.let { bundled ->
+                showIcon(bundled)
                 return@apply
             }
-            fun loadIcon(url: String) {
-                if (showOnlyLoadedImage) {
-                    ImageLoader.run {
-                        logoView.loadImage(url) {
-                            listener(
-                                onStart = {
-                                    logoView.visibility = View.INVISIBLE
-                                    fallbackView.visibility = View.VISIBLE
-                                },
-                                onSuccess = { _, _ ->
-                                    logoView.visibility = View.VISIBLE
-                                    fallbackView.visibility = View.INVISIBLE
-                                },
-                                onError = { _, _ ->
-                                    logoView.visibility = View.INVISIBLE
-                                    fallbackView.visibility = View.VISIBLE
-                                },
-                            )
-                        }
+            val storeKey = when {
+                iconUrl != null -> StreamCenterIconStore.urlKey(iconUrl)
+                websiteUrl != null -> StreamCenterIconStore.siteKey(websiteUrl)
+                else -> iconCacheKey
+            } ?: return@apply
+            StreamCenterIconStore.cached(storeKey)?.let { preloaded ->
+                showIcon(preloaded)
+                return@apply
+            }
+            if (!StreamCenterIconStore.needsRefresh(storeKey) || !StreamCenterVpnGuard.canUseInternet(sharedPref)) {
+                return@apply
+            }
+            val download: suspend () -> android.graphics.Bitmap? = when {
+                iconUrl != null -> suspend { StreamCenterIconStore.fetchUrl(iconUrl) }
+                websiteUrl != null -> suspend { StreamCenterIconStore.fetchSite(websiteUrl) }
+                iconResolver != null -> suspend { StreamCenterIconStore.fetch(storeKey) { listOfNotNull(iconResolver()) } }
+                else -> return@apply
+            }
+            // Icona non ancora precaricata: al posto del simbolo predefinito resta il riquadro vuoto,
+            // così non si vede il cambio. Il simbolo compare solo se l'icona non arriva.
+            fallbackView.text = ""
+            val showFallback = Runnable { fallbackView.text = fallback }
+            logoView.doOnAttach {
+                logoView.postDelayed(showFallback, 2_500L)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val bitmap = withContext(Dispatchers.IO) {
+                        runCatchingCancellable { download() }.getOrNull()
                     }
-                } else {
-                    ImageLoader.run { logoView.loadImage(url) }
-                }
-            }
-            val canUseInternet = StreamCenterVpnGuard.canUseInternet(sharedPref)
-            val resolvedIcon = if (canUseInternet) {
-                iconUrl ?: websiteUrl?.let(StreamCenterSiteIcons::cached)
-            } else {
-                null
-            }
-            val remoteResolver = iconResolver
-                ?: websiteUrl?.let { site -> suspend { StreamCenterSiteIcons.resolve(site) } }
-            if (resolvedIcon != null) {
-                loadIcon(resolvedIcon)
-            } else if (remoteResolver != null && canUseInternet) {
-                logoView.doOnAttach {
-                    viewLifecycleOwner.lifecycleScope.launch {
-                        val remoteIcon = withContext(Dispatchers.IO) {
-                            runCatchingCancellable { remoteResolver() }.getOrNull()
-                        }
-                        if (logoView.isAttachedToWindow && remoteIcon != null) loadIcon(remoteIcon)
+                    logoView.removeCallbacks(showFallback)
+                    if (!logoView.isAttachedToWindow) return@launch
+                    if (bitmap == null) {
+                        fallbackView.text = fallback
+                    } else {
+                        logoView.alpha = 0f
+                        showIcon(bitmap)
+                        logoView.animate().alpha(1f).setDuration(160L).start()
                     }
                 }
             }
@@ -2052,8 +2086,8 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(rowHeight)
-            val verticalPadding = if (fixedHeight) 9 else 11
-            setPadding(dp(12), dp(verticalPadding), dp(8), dp(verticalPadding))
+            val verticalPadding = if (fixedHeight) 10 else 12
+            setPadding(dp(14), dp(verticalPadding), dp(8), dp(verticalPadding))
             val surfaces = interactiveSurfaces(
                 fill = fillColor,
                 accent = accent,
@@ -2081,13 +2115,13 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
             }
         }
         val badge = leadingView ?: icon?.let {
-            iconBadge(it, accent, size = SETTINGS_ROW_ICON_DP, marginEnd = 12)
+            iconBadge(it, accent, size = SETTINGS_ROW_ICON_DP, marginEnd = 14)
         }
         badge?.let(row::addView)
         val titleView = titleText(title, 15, true)
         val resolvedSummary = summaryView ?: summary
             ?.takeIf(String::isNotBlank)
-            ?.let { bodyText(it, 12) }
+            ?.let { bodyText(it, 13) }
         row.addView(LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -2095,7 +2129,7 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
             }
             addView(titleView)
             resolvedSummary?.let {
-                it.setPadding(0, dp(3), 0, 0)
+                it.setPadding(0, dp(2), 0, 0)
                 addView(it)
             }
         })
@@ -2173,7 +2207,7 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
         val rowViews = mutableListOf<View>()
         options.forEach { option ->
             val selected = option.value == selectedValue
-            val selectedBadge = iconBadge("✓", accent, size = 30, marginEnd = 0).apply {
+            val selectedBadge = iconBadge("✓", accent, size = 32, marginEnd = 0).apply {
                 visibility = if (selected) View.VISIBLE else View.INVISIBLE
             }
             val row = settingsRow(
@@ -2187,10 +2221,10 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
                         accent = accent,
                         contentDescription = option.label,
                         websiteUrl = site,
-                        size = 36,
-                        marginEnd = 12,
+                        size = 40,
+                        marginEnd = 14,
                     )
-                } ?: iconBadge(option.badge, accent, size = 36, marginEnd = 12),
+                } ?: iconBadge(option.badge, accent, size = 40, marginEnd = 14),
                 trailingViews = listOf(selectedBadge),
                 topMargin = 8,
                 accessibilityState = { if (selected) "Selezionata" else "Non selezionata" },
@@ -2241,7 +2275,7 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(SETTINGS_CATEGORY_HEIGHT_DP)
-            setPadding(dp(10), dp(8), dp(6), dp(8))
+            setPadding(dp(14), dp(10), dp(8), dp(10))
             background = interactiveBackground(
                 COLOR_CARD_ALT,
                 accent,
@@ -2266,7 +2300,7 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
                 it,
                 accent,
                 size = SETTINGS_CATEGORY_ICON_DP,
-                marginEnd = 10,
+                marginEnd = 14,
             )
         }
         badge?.let(header::addView)
@@ -2329,8 +2363,8 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
             setPadding(dp(14), dp(12), dp(14), dp(12))
             background = cardBackground(COLOR_CARD, tint(accent, "55"), SETTINGS_ROW_RADIUS_DP)
             layoutParams = verticalParams(top = 8)
-            icon?.let { addView(iconBadge(it, accent, size = 36, marginEnd = 10)) }
-            addView(titleText(title, 14, true))
+            icon?.let { addView(iconBadge(it, accent, size = 40, marginEnd = 14)) }
+            addView(titleText(title, 15, true))
         }
     }
 
@@ -2340,7 +2374,7 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
         accent: String,
         onClick: () -> Unit,
     ): LinearLayout = dialogActionTile(
-        badge = iconBadge(icon, accent, size = 38),
+        badge = iconBadge(icon, accent, size = 44),
         label = label,
         accent = accent,
         onClick = onClick,
@@ -2506,8 +2540,8 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
                 ),
             ))
             gravity = Gravity.CENTER
-            minimumHeight = dp(44)
-            setPadding(dp(16), dp(10), dp(16), dp(10))
+            minimumHeight = dp(48)
+            setPadding(dp(18), dp(10), dp(18), dp(10))
             background = interactiveBackground(tint(color, "18"), color, 12, strokeColor = tint(color, "88"))
             isClickable = true
             isFocusable = true
@@ -2525,12 +2559,17 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
         symbol: String,
         description: String? = null,
         accent: String = COLOR_ACCENT,
-        size: Int = 34,
+        size: Int = 40,
         onClick: () -> Unit,
     ): TextView {
-        return TextView(requireContext()).apply {
+        return SettingsGlyphView(requireContext()).apply {
             text = symbol
-            textSize = 16f
+            glyphScale = 1f
+            if (StreamCenterIcons.hasIcon(symbol)) {
+                setTextSize(TypedValue.COMPLEX_UNIT_DIP, (size * 0.45f).coerceAtLeast(16f))
+            } else {
+                textSize = 16f
+            }
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor(accent))
             gravity = Gravity.CENTER
@@ -2570,9 +2609,12 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
                 setStroke(dp(1), Color.parseColor(tint(COLOR_ACCENT, "40")))
             }
             clipToOutline = true
-            addView(TextView(ctx).apply {
+            addView(SettingsGlyphView(ctx).apply {
                 text = fallbackIcon
-                textSize = 20f
+                glyphScale = 1f
+                setTextSize(TypedValue.COMPLEX_UNIT_DIP, (minOf(widthDp, heightDp) * 0.42f).coerceIn(18f, 28f))
+                setTextColor(Color.parseColor(COLOR_ACCENT))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 gravity = Gravity.CENTER
                 layoutParams = FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -2612,7 +2654,7 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
                     marginStart = dp(14)
                 }
                 addView(titleText(title, 16, true))
-                addView(bodyText(summary, 12).apply { setPadding(0, dp(4), 0, 0) })
+                addView(bodyText(summary, 13).apply { setPadding(0, dp(4), 0, 0) })
             })
         }
     }
@@ -2626,7 +2668,7 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
                 gravity = Gravity.CENTER
                 setTextColor(Color.parseColor(color))
             })
-            addView(counterText(label, 10).apply {
+            addView(counterText(label, 11).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(2), 0, 0)
             })
@@ -2709,7 +2751,7 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
 
     protected fun usageMeter(): UsageMeterViews {
         val value = titleText("–", 26, true, display = true)
-        val detail = bodyText("", 12).apply { setPadding(0, dp(4), 0, 0) }
+        val detail = bodyText("", 13).apply { setPadding(0, dp(4), 0, 0) }
         val fill = View(requireContext()).apply {
             background = solid(COLOR_ACCENT, 999)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0f)
@@ -2767,7 +2809,7 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
     protected fun deleteIconButton(
         description: String,
         accent: String = COLOR_DANGER,
-        size: Int = 34,
+        size: Int = 40,
         onClick: () -> Unit,
     ): TextView {
         return iconButton("\uD83D\uDDD1\uFE0F", description, accent, size, onClick)
@@ -2778,12 +2820,12 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
         description: String,
         accent: String,
         enabled: Boolean,
-        size: Int = 34,
+        size: Int = 40,
         onClick: () -> Unit,
     ): TextView {
         return iconButton(symbol, description, accent, size, onClick).apply {
             isEnabled = enabled
-            alpha = if (enabled) 1f else 0.35f
+            alpha = if (enabled) 1f else 0.4f
         }
     }
 
@@ -2791,7 +2833,7 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
         expanded: Boolean,
         description: String,
         accent: String,
-        size: Int = 34,
+        size: Int = 40,
         onClick: () -> Unit,
     ): FrameLayout {
         return FrameLayout(requireContext()).apply {
@@ -2839,11 +2881,12 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
             setText(value)
             setTextColor(Color.parseColor(COLOR_TEXT))
             setHintTextColor(Color.parseColor(COLOR_MUTED))
-            textSize = 13f
+            textSize = 14f
             setSingleLine(true)
             maxLines = 1
             setSelectAllOnFocus(false)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            minimumHeight = dp(48)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
             background = StateListDrawable().apply {
                 addState(
                     intArrayOf(android.R.attr.state_focused),

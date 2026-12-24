@@ -1,8 +1,16 @@
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.RegularFileProperty
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
+
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.zip.Adler32
+
+apply(plugin = "org.jetbrains.kotlin.plugin.serialization")
 
 fun escapeBuildConfigString(value: String): String =
     "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
@@ -32,32 +40,9 @@ fun resolveBuildCompletedAtRome(): String {
 val buildCommitSha = resolveBuildCommitSha()
 val buildCompletedAtRome = resolveBuildCompletedAtRome()
 
-val nativeNdkVersion = "28.2.13676358"
-val nativeCmakeVersion = "3.31.6"
-val nativeAbis = listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
-val nativeCmakeArguments = listOf("-DANDROID_STL=c++_static")
-val nativeLibraryName = "libstreamcenter_ass.so"
-val nativeSourceDir = file("src/main/cpp")
-val nativeCacheRoot = rootProject.file(".gradle/streamcenter-native")
+val mihonMinSdk = 24
 
-fun resolveNativeCacheKey(): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-    listOf(nativeNdkVersion, nativeCmakeVersion, nativeAbis.joinToString(","), nativeCmakeArguments.joinToString(","))
-        .forEach { digest.update(it.toByteArray()) }
-    nativeSourceDir.walkTopDown()
-        .filter { it.isFile }
-        .sortedBy { it.relativeTo(nativeSourceDir).invariantSeparatorsPath }
-        .forEach { source ->
-            digest.update(source.relativeTo(nativeSourceDir).invariantSeparatorsPath.toByteArray())
-            digest.update(source.readBytes())
-        }
-    return digest.digest().joinToString("") { "%02x".format(it) }.take(16)
-}
-
-val nativeLibraryCache = nativeCacheRoot.resolve("libass/${resolveNativeCacheKey()}")
-val nativeLibraryCached = nativeAbis.all { nativeLibraryCache.resolve("$it/$nativeLibraryName").isFile }
-
-version = 15
+version = 16
 val pluginVersion = version.toString()
 
 cloudstream {
@@ -73,7 +58,8 @@ cloudstream {
         "Anime", 
         "Torrent",
         "Live",
-        "Others"
+        "Others",
+        "CustomMedia"
     )
 
     requiresResources = true
@@ -83,34 +69,13 @@ cloudstream {
 }
 
 android {
-    ndkVersion = nativeNdkVersion
-
     buildFeatures {
         buildConfig = true
     }
 
-    if (!nativeLibraryCached) {
-        externalNativeBuild {
-            cmake {
-                path = nativeSourceDir.resolve("CMakeLists.txt")
-                version = nativeCmakeVersion
-            }
-        }
-    }
-
     defaultConfig {
-        ndk {
-            abiFilters += nativeAbis
-        }
-        if (!nativeLibraryCached) {
-            externalNativeBuild {
-                cmake {
-                    arguments += nativeCmakeArguments + listOf(
-                        "-DSTREAMCENTER_DEPS_DIR=${nativeCacheRoot.resolve("libass-sources").invariantSeparatorsPath}",
-                    )
-                }
-            }
-        }
+        // Mihon extensions need interfaces with default methods, which exist from Android 7.
+        minSdk = mihonMinSdk
         buildConfigField("String", "PLUGIN_VERSION", escapeBuildConfigString(pluginVersion))
         buildConfigField("String", "BUILD_COMMIT_SHA", escapeBuildConfigString(buildCommitSha))
         buildConfigField(
@@ -121,41 +86,101 @@ android {
     }
 }
 
+// Libraries that Mihon extensions expect from the app. The CloudStream app does not have them, so they
+// are added to the plugin's own dex (see compileDex below). Only the JVM artifacts, without kotlin-stdlib,
+// coroutines, okhttp/okio and jsoup, which the app already provides.
+val mihonRuntime: Configuration by configurations.creating {
+    isTransitive = false
+    isCanBeConsumed = false
+}
+
 dependencies {
+    mihonRuntime("io.reactivex:rxjava:1.3.8")
+    mihonRuntime("uy.kohesive.injekt:injekt-core:1.16.1")
+    mihonRuntime("uy.kohesive.injekt:injekt-api:1.16.1")
+    mihonRuntime("org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.11.0")
+    mihonRuntime("org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.11.0")
+    mihonRuntime("org.jetbrains.kotlinx:kotlinx-serialization-json-okio-jvm:1.11.0")
+    mihonRuntime("org.jetbrains.kotlinx:kotlinx-serialization-protobuf-jvm:1.11.0")
+    // Brotli decoding used by many extensions (Mihon ships it; CloudStream has okhttp 5.3.2 but not this module).
+    mihonRuntime("com.squareup.okhttp3:okhttp-brotli:5.3.2")
+    mihonRuntime("org.brotli:dec:0.1.2")
+
+    compileOnly("io.reactivex:rxjava:1.3.8")
+    compileOnly("uy.kohesive.injekt:injekt-core:1.16.1")
+    compileOnly("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
+    compileOnly("org.jetbrains.kotlinx:kotlinx-serialization-json-okio:1.11.0")
+    compileOnly("org.jetbrains.kotlinx:kotlinx-serialization-protobuf:1.11.0")
+    compileOnly("androidx.preference:preference-ktx:1.2.1")
+    // CompressionInterceptor (okhttp 5), needed to compile the okhttp3.zstd.Zstd stand-in; the app ships okhttp 5.3.2.
+    compileOnly("com.squareup.okhttp3:okhttp:5.3.2")
     compileOnly("io.coil-kt.coil3:coil:3.3.0")
     compileOnly("androidx.media3:media3-exoplayer:1.9.3")
-    compileOnly("androidx.media3:media3-extractor:1.9.3")
-    compileOnly("androidx.media3:media3-ui:1.9.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
     implementation("com.google.android.material:material:1.12.0")
 }
 
-val cacheNativeLibraries = tasks.register<Copy>("cacheNativeLibraries") {
-    enabled = !nativeLibraryCached
-    from(tasks.named("stripDebugDebugSymbols")) {
-        include("**/$nativeLibraryName")
-        eachFile { path = relativePath.segments.takeLast(2).joinToString("/") }
-        includeEmptyDirs = false
-    }
-    into(nativeLibraryCache)
-}
-
 tasks.withType<Zip>().matching { it.name == "make" }.configureEach {
-    if (nativeLibraryCached) {
-        from(nativeLibraryCache) {
-            include("*/$nativeLibraryName")
-            into("libass")
-        }
-    } else {
-        dependsOn(cacheNativeLibraries)
-        from(tasks.named("stripDebugDebugSymbols")) {
-            include("**/$nativeLibraryName")
-            eachFile { path = "libass/" + relativePath.segments.takeLast(2).joinToString("/") }
-            includeEmptyDirs = false
-        }
-    }
     from("logos") {
         include("*.png")
         into("logos")
     }
+}
+
+// The Mihon API copied in eu.kanade.tachiyomi uses context parameters, like Mihon.
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    compilerOptions { freeCompilerArgs.add("-Xcontext-parameters") }
+}
+
+// CloudStream's compileDex only converts the plugin's own classes, and it can read class folders but
+// not jars: unpack the Mihon libraries into a folder and add that folder to it.
+val unpackMihonRuntime = tasks.register<Sync>("unpackMihonRuntime") {
+    from(provider { mihonRuntime.map { zipTree(it) } })
+    include("**/*.class")
+    exclude("META-INF/**", "module-info.class")
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    into(layout.buildDirectory.dir("mihonRuntimeClasses"))
+}
+
+// CloudStream has its own kotlinx.serialization, without the default methods the extensions rely on, and its
+// classes always win over the plugin's. The plugin's copy gets another name of the same length and in the same
+// alphabetical position, so the dex can be changed in place. MihonDexRelocation does the same to the
+// extensions when they are loaded: keep them in step.
+fun relocateMihonSerialization(dexFile: File) {
+    val dex = dexFile.readBytes()
+    val version = String(dex, 4, 3, Charsets.US_ASCII).toInt()
+    check(version >= 37) { "classes.dex è compilato per Android 6 o precedenti: le estensioni Mihon non funzionerebbero" }
+    val from = "kotlinx/serialization/".toByteArray()
+    val to = "kotlinx/serializatioo/".toByteArray()
+    val header = ByteBuffer.wrap(dex).order(ByteOrder.LITTLE_ENDIAN)
+    val count = header.getInt(0x38)
+    val table = header.getInt(0x3C)
+    var changed = 0
+    for (index in 0 until count) {
+        var position = header.getInt(table + index * 4)
+        while (dex[position].toInt() and 0x80 != 0) position++
+        position++
+        while (dex[position] != 0.toByte()) {
+            if (from.indices.all { dex[position + it] == from[it] }) {
+                to.copyInto(dex, position)
+                position += to.size
+                changed++
+            } else {
+                position++
+            }
+        }
+    }
+    if (changed == 0) return
+    MessageDigest.getInstance("SHA-1").apply { update(dex, 32, dex.size - 32) }.digest().copyInto(dex, 12)
+    header.putInt(8, Adler32().apply { update(dex, 12, dex.size - 12) }.value.toInt())
+    dexFile.writeBytes(dex)
+}
+
+afterEvaluate {
+    val compileDex = tasks.findByName("compileDex")
+        ?: error("Task compileDex non trovato: impossibile includere le librerie per Mihon")
+    fun taskProperty(getter: String): Any? = compileDex.javaClass.getMethod(getter).invoke(compileDex)
+    (taskProperty("getInput") as ConfigurableFileCollection).from(unpackMihonRuntime)
+    val dexFile = taskProperty("getOutputFile") as RegularFileProperty
+    compileDex.doLast { relocateMihonSerialization(dexFile.get().asFile) }
 }

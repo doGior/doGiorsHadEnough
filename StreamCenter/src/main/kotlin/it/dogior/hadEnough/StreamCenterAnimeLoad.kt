@@ -1,5 +1,6 @@
 package it.dogior.hadEnough
 
+import it.dogior.hadEnough.tmdb.StreamCenterTmdbAccess
 import com.lagradost.cloudstream3.Actor
 import com.lagradost.cloudstream3.ActorData
 import com.lagradost.cloudstream3.AnimeLoadResponse
@@ -269,43 +270,7 @@ internal suspend fun StreamCenter.resolveAnilistLoadResponse(
     val shouldResolveKitsu = !performanceMode ||
         activeStremioResolversNeedKitsuId() ||
         trackingServiceIsConnected(SyncIdName.Kitsu)
-    val resolvedKitsuId = if (!shouldResolveKitsu) {
-        null
-    } else {
-        runCatching {
-            if (performanceMode) {
-                withTimeoutOrNull(STREMIO_KITSU_RESOLUTION_TIMEOUT_MS) {
-                    kitsuMetadataClient.resolveAnimeId(resolvedMalId, resolvedAnilistId)
-                }
-            } else {
-                kitsuMetadataClient.resolveAnimeId(resolvedMalId, resolvedAnilistId)
-            }
-        }.getOrNull()
-    }
-    StreamCenterLogger.logMetadata(
-        tabName = metadata.title,
-        source = "Kitsu",
-        action = "Identificativo Kitsu risolto",
-        metadata = mapOf(
-            "risoluzione_richiesta" to shouldResolveKitsu,
-            "id_anilist" to resolvedAnilistId,
-            "id_mal" to resolvedMalId,
-            "id_kitsu" to resolvedKitsuId,
-            "timeout_modalita_prestazioni" to (performanceMode && shouldResolveKitsu),
-        ),
-        level = if (shouldResolveKitsu && resolvedKitsuId == null) {
-            StreamCenterLogger.Level.WARNING
-        } else {
-            StreamCenterLogger.Level.INFO
-        },
-    )
-    val sourceSyncIds = listOf(
-        AnimeSyncIds(
-            anilistId = resolvedAnilistId,
-            malId = resolvedMalId,
-            kitsuId = resolvedKitsuId,
-        )
-    )
+    if (!isMovie) prefetchAnimeSeries(resolvedAnilistId, resolvedMalId)
     val streamCenterMetadata = metadata.toStreamCenterMetadata()
     val matchMetadata = AnilistMetadata(
         title = metadata.title,
@@ -313,14 +278,15 @@ internal suspend fun StreamCenter.resolveAnilistLoadResponse(
     )
     val animeTitlePreference = StreamCenterPlugin.getAnimeCardTitle(sharedPref)
     val includeAniZip = shouldResolveAnimeTorrentMetadata() || !performanceMode
-    val (resolvedSources, resolvedSimklId) = coroutineScope {
+    val (sourcesAndKitsuId, resolvedSimklId) = coroutineScope {
         val sourcesDeferred = async(Dispatchers.IO) {
-            resolveAnimePlaybackSources(
+            resolveAnimeSourcesAndKitsuId(
                 metadata = streamCenterMetadata,
                 matchMetadata = matchMetadata,
-                syncIds = sourceSyncIds,
-                aniZipIds = resolvedAnilistId to resolvedMalId,
+                anilistId = resolvedAnilistId,
+                malId = resolvedMalId,
                 includeAniZip = includeAniZip,
+                resolveKitsu = shouldResolveKitsu,
             )
         }
         val simklIdDeferred = async(Dispatchers.IO) {
@@ -334,6 +300,23 @@ internal suspend fun StreamCenter.resolveAnilistLoadResponse(
         }
         sourcesDeferred.await() to simklIdDeferred.await()
     }
+    val (resolvedSources, resolvedKitsuId) = sourcesAndKitsuId
+    StreamCenterLogger.logMetadata(
+        tabName = metadata.title,
+        source = "Kitsu",
+        action = "Identificativo Kitsu risolto",
+        metadata = mapOf(
+            "risoluzione_richiesta" to shouldResolveKitsu,
+            "id_anilist" to resolvedAnilistId,
+            "id_mal" to resolvedMalId,
+            "id_kitsu" to resolvedKitsuId,
+        ),
+        level = if (shouldResolveKitsu && resolvedKitsuId == null) {
+            StreamCenterLogger.Level.WARNING
+        } else {
+            StreamCenterLogger.Level.INFO
+        },
+    )
     val animeUnitySources = resolvedSources.animeUnitySources
     val animeWorldSources = resolvedSources.animeWorldSources
     val animeSaturnSources = resolvedSources.animeSaturnSources
@@ -342,7 +325,7 @@ internal suspend fun StreamCenter.resolveAnilistLoadResponse(
         contentTypes = if (isMovie) listOf("movie", "anime") else listOf("series", "anime"),
         anilistId = resolvedAnilistId,
         malId = resolvedMalId,
-        kitsuId = sourceSyncIds.firstOrNull()?.kitsuId,
+        kitsuId = resolvedKitsuId,
     )
     val cardTitle = when (animeTitlePreference) {
         StreamCenterPlugin.ANIME_CARD_TITLE_ANIMEUNITY -> animeUnitySources
@@ -524,12 +507,41 @@ internal fun StreamCenter.animeSourceEpisodeNumbers(
         .toSet()
 }
 
+/** Fonti dell'anime e ID Kitsu cercati insieme: Kitsu a volte risponde lentamente e non deve trattenere le fonti. */
+internal suspend fun StreamCenter.resolveAnimeSourcesAndKitsuId(
+    metadata: StreamCenterMetadata,
+    matchMetadata: AnilistMetadata,
+    anilistId: Int?,
+    malId: Int?,
+    includeAniZip: Boolean,
+    resolveKitsu: Boolean = true,
+): Pair<ResolvedLoadSources, Int?> = coroutineScope {
+    val kitsuDeferred = async(Dispatchers.IO) {
+        if (!resolveKitsu) return@async null
+        runCatchingCancellable {
+            withTimeoutOrNull(STREMIO_KITSU_RESOLUTION_TIMEOUT_MS) {
+                kitsuMetadataClient.resolveAnimeId(malId, anilistId)
+            }
+        }.getOrNull()
+    }
+    val sources = resolveAnimePlaybackSources(
+        metadata = metadata,
+        matchMetadata = matchMetadata,
+        syncIds = listOf(AnimeSyncIds(anilistId = anilistId, malId = malId, kitsuId = null)),
+        aniZipIds = anilistId to malId,
+        includeAniZip = includeAniZip,
+        pendingKitsuId = { kitsuDeferred.await() },
+    )
+    sources to (kitsuDeferred.await() ?: sources.aniZipCatalog.kitsuId.takeIf { resolveKitsu })
+}
+
 internal suspend fun StreamCenter.resolveAnimePlaybackSources(
     metadata: StreamCenterMetadata,
     matchMetadata: AnilistMetadata,
     syncIds: List<AnimeSyncIds>,
     aniZipIds: Pair<Int?, Int?>? = null,
     includeAniZip: Boolean,
+    pendingKitsuId: suspend () -> Int? = { null },
 ): ResolvedLoadSources = coroutineScope {
     StreamCenterLogger.logTab(
         tabName = metadata.title,
@@ -556,7 +568,7 @@ internal suspend fun StreamCenter.resolveAnimePlaybackSources(
     val animeWorldDeferred = if (isSourceEnabled(StreamCenterPlugin.PREF_SOURCE_ANIMEWORLD)) {
         async(Dispatchers.IO) {
             fetchAnimeSource(metadata.title, "AnimeWorld", StreamCenterPlugin.PREF_SOURCE_ANIMEWORLD) {
-                animeWorldSourceClient.fetchSources(metadata, matchMetadata, syncIds)
+                animeWorldSourceClient.fetchSources(metadata, matchMetadata, syncIds, pendingKitsuId)
             }
         }
     } else {
@@ -565,7 +577,7 @@ internal suspend fun StreamCenter.resolveAnimePlaybackSources(
     val animeSaturnDeferred = if (isSourceEnabled(StreamCenterPlugin.PREF_SOURCE_ANIMESATURN)) {
         async(Dispatchers.IO) {
             fetchAnimeSource(metadata.title, "AnimeSaturn", StreamCenterPlugin.PREF_SOURCE_ANIMESATURN) {
-                animeSaturnSourceClient.fetchSources(metadata, matchMetadata, syncIds)
+                animeSaturnSourceClient.fetchSources(metadata, matchMetadata, syncIds, pendingKitsuId)
             }
         }
     } else {
@@ -666,7 +678,7 @@ internal suspend fun <T> StreamCenter.fetchAnimeSource(
             source = source,
             action = "Ricerca fonte anime avviata",
         )
-        val result = fetch()
+        val result = retryOnNewSourceDomain(sourceKey, hasResult = { it.isNotEmpty() }, request = fetch)
         StreamCenterLogger.logMetadata(
             tabName = tabName,
             source = source,
@@ -711,7 +723,7 @@ internal suspend fun StreamCenter.resolveTmdbAnimeMetadata(
     aniZipCatalog: AniZipEpisodeCatalog,
     isMovie: Boolean,
 ): TmdbAnimeMetadata? {
-    if (performanceMode) return null
+    if (performanceMode || !StreamCenterTmdbAccess.isEnabled(sharedPref)) return null
     val mappedRef = if (isMovie) {
         resolveTmdbAnimeShowViaSimkl(malId, anilistId, sourceEpisodeNumbers, aniZipCatalog, isMovie = true)
     } else {

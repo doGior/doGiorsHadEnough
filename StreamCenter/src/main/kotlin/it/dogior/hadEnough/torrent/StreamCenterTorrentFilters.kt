@@ -17,17 +17,17 @@ internal enum class StreamCenterTorrentLanguageFilter(
     PREFER_ITALIAN(
         preferenceValue = "prefer_italian",
         title = "Preferisci italiano",
-        description = "Prova a portare in alto audio o sottotitoli italiani; se non sono disponibili, mostra gli altri risultati.",
+        description = "Prima i risultati in italiano, poi gli altri",
     ),
     ONLY_ITALIAN(
         preferenceValue = "only_italian",
         title = "Solo italiano",
-        description = "Mostra solo release con italiano chiaramente indicato nell'audio o nei sottotitoli.",
+        description = "Solo release con audio o sottotitoli italiani",
     ),
     ANY(
         preferenceValue = "any",
         title = "Qualsiasi lingua",
-        description = "Non applica preferenze o limiti di lingua.",
+        description = "Nessun filtro sulla lingua",
     ),
     ;
 

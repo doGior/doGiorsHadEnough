@@ -65,7 +65,7 @@ internal object StreamCenterVpnBadge : PlayerSessionFactory {
         private fun createBadge(root: View): TextView? {
             val frame = host ?: StreamCenterPlayerOverlay.host(root)?.also { host = it } ?: return null
             return StreamCenterPlayerOverlay.pill(frame.context, "", focusable = false).also {
-                StreamCenterPlayerOverlay.addToSideBar(frame, it, first = true)
+                StreamCenterPlayerOverlay.addLeft(frame, it)
                 badge = it
             }
         }
@@ -73,7 +73,7 @@ internal object StreamCenterVpnBadge : PlayerSessionFactory {
         private fun createAlert(): TextView? {
             val content = fragment.activity?.findViewById<FrameLayout>(android.R.id.content) ?: return null
             return StreamCenterPlayerOverlay.pill(content.context, "", focusable = false).also {
-                StreamCenterPlayerOverlay.addFloating(content, it)
+                StreamCenterPlayerOverlay.addLeft(content, it)
                 alert = it
             }
         }
@@ -92,10 +92,7 @@ internal object StreamCenterVpnBadge : PlayerSessionFactory {
 
         private fun TextView.setShown(shown: Boolean) {
             val wanted = if (shown) View.VISIBLE else View.GONE
-            if (visibility != wanted) {
-                visibility = wanted
-                StreamCenterPlayerOverlay.updateSideBarMargins(this)
-            }
+            if (visibility != wanted) visibility = wanted
         }
     }
 }

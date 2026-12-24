@@ -28,8 +28,8 @@ internal object StreamCenterPlayerOverlay {
             host.addView(this, sideParams(host.context))
         }
 
-    fun addFloating(container: FrameLayout, view: View) {
-        container.addView(view, sideParams(container.context))
+    fun addLeft(container: FrameLayout, view: View) {
+        container.addView(view, leftParams(container.context))
     }
 
     private fun sideParams(context: Context) = FrameLayout.LayoutParams(
@@ -37,6 +37,12 @@ internal object StreamCenterPlayerOverlay {
         ViewGroup.LayoutParams.WRAP_CONTENT,
         Gravity.END or Gravity.CENTER_VERTICAL,
     ).apply { marginEnd = dp(context, 24) }
+
+    private fun leftParams(context: Context) = FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+        Gravity.START or Gravity.CENTER_VERTICAL,
+    ).apply { marginStart = dp(context, 24) }
 
     fun addToSideBar(host: FrameLayout, view: View, first: Boolean) {
         val bar = sideBar(host)

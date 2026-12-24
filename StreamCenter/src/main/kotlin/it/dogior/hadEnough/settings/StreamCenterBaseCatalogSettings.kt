@@ -19,6 +19,10 @@ import it.dogior.hadEnough.catalog.StreamCenterHomeImports
 import it.dogior.hadEnough.extensions.InstalledExtensionSources
 import it.dogior.hadEnough.extensions.InstalledExtension
 import it.dogior.hadEnough.extensions.StreamCenterPriSynx
+import it.dogior.hadEnough.mihon.MihonExtensions
+import it.dogior.hadEnough.mihon.MihonInstalledExtension
+import it.dogior.hadEnough.mihon.MihonLoadedSource
+import it.dogior.hadEnough.mihon.MihonSections
 import it.dogior.hadEnough.util.StreamCenterVpnGuard
 import it.dogior.hadEnough.util.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +58,7 @@ class StreamCenterBaseCatalogSettingsFragment : StreamCenterSectionEditingFragme
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         val content = rootContainer()
         content.addView(bodyText(
-            "Usa le frecce per riordinare. Tocca una sezione per cambiarne nome, quantità e posizione", 13,
+            "Usa le frecce per riordinare\nTocca una sezione per cambiare nome, quantità e posizione", 13,
         ))
         content.addView(settingsRow(
             title = "Aggiungi da un catalogo", summary = "TMDB, MyAnimeList, Kitsu, AniList, Simkl e altro",
@@ -64,6 +68,14 @@ class StreamCenterBaseCatalogSettingsFragment : StreamCenterSectionEditingFragme
             title = "Aggiungi da un'estensione", summary = "Sezioni delle altre estensioni CloudStream installate",
             icon = "+", accent = COLOR_ACCENT,
         ) { chooseExtension() }.view)
+        content.addView(settingsRow(
+            title = "Aggiungi da Mihon", summary = "Manga popolari, ultimi aggiornamenti e filtri",
+            leadingView = siteIconBadge(
+                fallback = "\uD83D\uDCD6", accent = COLOR_MIHON, contentDescription = "Icona di Mihon",
+                bundledLogo = "mihon", size = 40, marginEnd = 14,
+            ),
+            accent = COLOR_MIHON,
+        ) { chooseMihonExtension() }.view)
         content.addView(settingsRow(
             title = "Ripristina sezioni",
             summary = "Elimina le sezioni aggiunte e ripristina quelle predefinite",
@@ -101,6 +113,7 @@ class StreamCenterBaseCatalogSettingsFragment : StreamCenterSectionEditingFragme
             val available = when (imported?.kind) {
                 StreamCenterHomeImports.CATALOG -> catalogs[imported.sourceKey]?.sections?.any { it.key == imported.sectionKey } == true
                 StreamCenterHomeImports.EXTENSION -> imported.sourceKey in extensions
+                StreamCenterHomeImports.MIHON -> MihonSections.isAvailable(imported)
                 else -> true
             }
             val title = StreamCenterPlugin.getHomeSectionTitleTemplate(sharedPref, section)
@@ -209,6 +222,57 @@ class StreamCenterBaseCatalogSettingsFragment : StreamCenterSectionEditingFragme
             name = { it.api.name }, badge = { installedExtensionBadge(extension) },
             summary = { it.api.lang.uppercase(Locale.ROOT) },
         ) { source -> chooseExtensionRequest(source.api, combinedHome) }
+    }
+
+    private fun chooseMihonExtension() {
+        val extensions = MihonExtensions.usable()
+        if (extensions.isEmpty()) {
+            saveToast("Installa o attiva prima un'estensione")
+            openScreen(StreamCenterMihonSettingsFragment(), "StreamCenterMihonSettings")
+            return
+        }
+        showSourcePicker(
+            title = "Scegli un'estensione Mihon", items = extensions.sortedBy { it.name.lowercase(Locale.ROOT) },
+            accent = COLOR_MIHON, name = { it.name }, badge = ::mihonBadge,
+        ) { extension ->
+            viewLifecycleOwner.lifecycleScope.launch {
+                val sources = withContext(Dispatchers.IO) { MihonExtensions.sourcesOf(extension) }
+                when (sources.size) {
+                    0 -> saveToast("${extension.name} non si avvia")
+                    1 -> chooseMihonSections(sources.single())
+                    else -> showSourcePicker(
+                        title = extension.name, items = sources, accent = COLOR_MIHON,
+                        name = { it.label }, badge = { mihonBadge(extension) },
+                    ) { chooseMihonSections(it) }
+                }
+            }
+        }
+    }
+
+    private fun mihonBadge(extension: MihonInstalledExtension): View = siteIconBadge(
+        fallback = "\uD83D\uDCD6", accent = COLOR_MIHON, contentDescription = "Icona di ${extension.name}",
+        iconUrl = extension.iconUrl,
+    )
+
+    private fun chooseMihonSections(source: MihonLoadedSource) {
+        val existing = StreamCenterHomeImports.read(sharedPref).map { it.key }.toSet()
+        val available = MihonSections.homeImports(source).filterNot { it.key in existing }
+        val checked = BooleanArray(available.size)
+        val builder = AlertDialog.Builder(requireContext()).setCustomTitle(dialogTitle(source.label))
+            .setNeutralButton("Usa i filtri") { _, _ ->
+                openScreen(StreamCenterMihonBrowseFragment.newInstance(source.pkg, source.id), "StreamCenterMihonBrowse")
+            }
+            .setNegativeButton("Annulla", null)
+        if (available.isEmpty()) {
+            builder.setMessage("Le sezioni di questa fonte sono già nella Home. Puoi crearne altre con i filtri.")
+        } else {
+            builder.setMultiChoiceItems(available.map { it.title }.toTypedArray(), checked) { _, index, selected -> checked[index] = selected }
+                .setPositiveButton("Aggiungi") { _, _ ->
+                    val selected = available.filterIndexed { index, _ -> checked[index] }
+                    if (selected.isNotEmpty()) addImports(selected)
+                }
+        }
+        showDialog(builder.create())
     }
 
     private fun <T> showSourcePicker(

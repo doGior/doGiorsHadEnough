@@ -12,6 +12,8 @@ import it.dogior.hadEnough.localsync.StreamCenterLocalSyncAutoConfig
 import it.dogior.hadEnough.localsync.StreamCenterLocalSyncAutoRunner
 import it.dogior.hadEnough.tmdb.StreamCenterTmdbCredential
 import it.dogior.hadEnough.tmdb.StreamCenterTmdbUserAgent
+import it.dogior.hadEnough.mihon.MihonExtensions
+import it.dogior.hadEnough.mihon.StreamCenterMihon
 import it.dogior.hadEnough.settings.*
 import it.dogior.hadEnough.iptv.StreamCenterIptv
 import it.dogior.hadEnough.stremio.*
@@ -27,6 +29,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.appcompat.app.AppCompatActivity
 import com.lagradost.cloudstream3.APIHolder
+import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 import com.lagradost.cloudstream3.syncproviders.SyncIdName
@@ -160,11 +163,11 @@ class StreamCenterPlugin : Plugin() {
         const val PREF_VISUAL_EFFECTS_PUBLIC_IP = "visualEffectsPublicIp"
         const val PREF_REQUIRE_VPN = "requireVpn"
         const val PREF_FORCE_TV_MODE = "forceTvMode"
-        const val PREF_LIBASS_SUBTITLES = "libassSubtitles"
         const val PREF_MEDIA_CACHE_ENABLED = "mediaCacheEnabled"
         const val PREF_HOME_CALENDAR_CACHE_ENABLED = "homeCalendarCacheEnabled"
         const val PREF_TMDB_SCORE_CACHE_ENABLED = "tmdbScoreCacheEnabled"
         const val PREF_LAZY_HOME = "lazyHome"
+        const val PREF_LAZY_RESULT = "lazyResult"
         const val PREF_LAZY_HOME_WAIT_MS = "lazyHomeWaitMs"
         const val PREF_LAZY_HOME_PARALLEL_SECTIONS = "lazyHomeParallelSections"
         const val LAZY_HOME_DEFAULT_WAIT_MS = 1_000
@@ -223,7 +226,7 @@ class StreamCenterPlugin : Plugin() {
         const val DEFAULT_URL_ANIMEUNITY = "https://animeunity.cx"
         const val DEFAULT_URL_ANIMEWORLD = "https://www.animeworld.ac"
         const val DEFAULT_URL_ANIMESATURN = "https://www.animesaturn.net"
-        const val DEFAULT_URL_STREAMINGCOMMUNITY = "https://streamingcommunityz.mov"
+        const val DEFAULT_URL_STREAMINGCOMMUNITY = "https://streamingcommunityz.gratis"
         const val DEFAULT_URL_VIXCLOUD = "https://vixcloud.cc"
         const val DEFAULT_URL_VIXSRC = "https://vixsrc.to"
         const val DEFAULT_URL_VIDXGO = "https://v.vidxgo.co"
@@ -441,6 +444,12 @@ class StreamCenterPlugin : Plugin() {
 
         internal fun refreshCatalogs() {
             activePlugin?.registerConfiguredCatalogs()
+            refreshMihonProvider()
+        }
+
+        /** To call when Mihon extensions are installed or removed. */
+        internal fun refreshMihonProvider() {
+            activePlugin?.registerMihonProvider()
         }
 
         internal fun resetAllConfiguration(
@@ -466,6 +475,7 @@ class StreamCenterPlugin : Plugin() {
                 runCatching { StreamCenter.resetRuntimeConfiguration() }.exceptionOrNull(),
                 runCatching { StreamCenterIptv.setCustomPlaylists(emptyList()) }.exceptionOrNull(),
                 runCatching { StreamCenterStremioManifestRefreshNotice.reset() }.exceptionOrNull(),
+                runCatching { refreshMihonProvider() }.exceptionOrNull(),
             )
             if (failures.isNotEmpty()) {
                 throw IllegalStateException(
@@ -576,6 +586,12 @@ class StreamCenterPlugin : Plugin() {
         fun isLazyHomeEnabled(sharedPref: SharedPreferences?): Boolean =
             sharedPref?.getBoolean(PREF_LAZY_HOME, true) ?: true
 
+        fun isLazyResultEnabled(sharedPref: SharedPreferences?): Boolean =
+            sharedPref?.getBoolean(PREF_LAZY_RESULT, true) ?: true
+
+        /** Le schede progressive usano la stessa attesa iniziale della Home. */
+        fun lazyResultWaitMs(sharedPref: SharedPreferences?): Int = lazyHomeWaitMs(sharedPref)
+
         fun lazyHomeWaitMs(sharedPref: SharedPreferences?): Int =
             (sharedPref?.getInt(PREF_LAZY_HOME_WAIT_MS, LAZY_HOME_DEFAULT_WAIT_MS) ?: LAZY_HOME_DEFAULT_WAIT_MS)
                 .takeIf { it in LAZY_HOME_WAIT_OPTIONS_MS } ?: LAZY_HOME_DEFAULT_WAIT_MS
@@ -596,10 +612,6 @@ class StreamCenterPlugin : Plugin() {
         fun mediaCacheCompletedDays(sharedPref: SharedPreferences?): Int =
             (sharedPref?.getInt(PREF_MEDIA_CACHE_COMPLETED_DAYS, MEDIA_CACHE_DEFAULT_COMPLETED_DAYS)
                 ?: MEDIA_CACHE_DEFAULT_COMPLETED_DAYS).coerceIn(1, StreamCenterMediaCache.MAX_RETENTION_DAYS)
-
-        fun isLibassSubtitlesEnabled(sharedPref: SharedPreferences?): Boolean {
-            return sharedPref?.getBoolean(PREF_LIBASS_SUBTITLES, true) ?: true
-        }
 
         fun isForceTvModeEnabled(sharedPref: SharedPreferences?): Boolean {
             return sharedPref?.getBoolean(PREF_FORCE_TV_MODE, false) ?: false
@@ -858,6 +870,7 @@ class StreamCenterPlugin : Plugin() {
                 StreamCenterTorrentPreferences.reset(this)
                 remove(PREF_SOURCE_PRIORITY)
                 remove(InstalledExtensionSources.PREF_ENABLED)
+                remove(InstalledExtensionSources.PREF_HIDE_DUPLICATES)
                 remove(PREF_STREMIO_ADDONS)
                 remove(PREF_AUTO_UPDATE_SOURCE_URLS)
                 remove(PREF_TMDB_SEARCH_FALLBACK)
@@ -2197,9 +2210,24 @@ class StreamCenterPlugin : Plugin() {
         }
     }
 
-    private fun unregisterCatalogApi(api: StreamCenter) {
+    private var mihonRegistered = false
+
+    /** "StreamCenter [Mihon]" is among the CloudStream providers only while an extension is installed. */
+    @Synchronized
+    private fun registerMihonProvider() {
+        val needed = MihonExtensions.hasInstalled()
+        if (needed == mihonRegistered) return
+        if (needed) registerMainAPI(StreamCenterMihon.shared) else unregisterApi(StreamCenterMihon.shared)
+        mihonRegistered = needed
+    }
+
+    private fun unregisterApi(api: MainAPI) {
         runCatching { APIHolder.removePluginMapping(api) }
         runCatching { APIHolder.allProviders.remove(api) }
+    }
+
+    private fun unregisterCatalogApi(api: StreamCenter) {
+        unregisterApi(api)
         StreamCenterLogger.logMenu(
             action = "Catalogo rimosso dai provider di CloudStream",
             metadata = mapOf("catalogo" to api.name),
@@ -2242,10 +2270,8 @@ class StreamCenterPlugin : Plugin() {
 
         it.dogior.hadEnough.localsync.StreamCenterLocalSyncAutoRunner.attach(context.applicationContext)
         it.dogior.hadEnough.settings.StreamCenterBundledLogos.install(filename)
+        it.dogior.hadEnough.settings.StreamCenterIconStore.preloadAll(sharedPref, delayMs = 8_000L)
         it.dogior.hadEnough.settings.StreamCenterResultTrackingButton.install(context)
-        it.dogior.hadEnough.subtitles.StreamCenterAssSubtitles.install(context, filename) {
-            isLibassSubtitlesEnabled(sharedPref)
-        }
         it.dogior.hadEnough.playback.StreamCenterPlaybackInsights.install(context) {
             isOneTapPlaybackEnabled(sharedPref)
         }
@@ -2257,6 +2283,7 @@ class StreamCenterPlugin : Plugin() {
         registerMainAPI(StreamCenter(sharedPref, StreamCenter.SEARCH_SECTION_SERIES))
         registerMainAPI(StreamCenter(sharedPref, StreamCenter.SEARCH_SECTION_ANIME))
         registerMainAPI(StreamCenter(sharedPref, StreamCenter.SEARCH_SECTION_LIVE))
+        registerMihonProvider()
         registerConfiguredCatalogs()
 
         if (StreamCenterMediaCache.isEnabled(sharedPref)) {

@@ -155,7 +155,7 @@ internal class StreamCenterRemoteSettingsFragment : StreamCenterBaseSettingsFrag
         content.addView(sectionHeading("Questa TV"))
         content.addView(settingsRow(
             title = "🟢 Pronta a ricevere",
-            summary = "Sul telefono apri Telecomando e scegli «${StreamCenterLocalSyncStorage.deviceName()}». " +
+            summary = "Sul telefono apri «Telecomando e continuità» e scegli «${StreamCenterLocalSyncStorage.deviceName()}». " +
                 "Tieni StreamCenter aperto qui mentre lo usi",
             icon = "📺",
             accent = COLOR_EXPERIMENTAL,

@@ -12,6 +12,7 @@ import it.dogior.hadEnough.torrent.StreamCenterTorrentLanguageFilter
 import it.dogior.hadEnough.torrent.StreamCenterTorrentMetadata
 import it.dogior.hadEnough.torrent.StreamCenterTorrentPreferences
 import it.dogior.hadEnough.torrent.StreamCenterTorrentVideoCodec
+import it.dogior.hadEnough.torrent.TORRENT_PERFORMANCE_TOTAL_TIMEOUT_MS
 import it.dogior.hadEnough.util.StreamCenterVpnGuard
 import it.dogior.hadEnough.util.StreamCenterLogger
 
@@ -42,7 +43,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.widget.PopupMenu
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.edit
 import androidx.core.widget.doAfterTextChanged
@@ -138,7 +138,6 @@ class StreamCenterTorrentSettingsFragment : StreamCenterBaseSettingsFragment() {
             checked = enabled,
             defaultChecked = StreamCenterPlugin.isTorrentEnabled(null),
             icon = "🧲",
-            topMargin = 0,
             dimWhenOff = false,
         ) { isEnabled ->
             StreamCenterPlugin.setTorrentEnabled(sharedPref, isEnabled)
@@ -160,7 +159,8 @@ class StreamCenterTorrentSettingsFragment : StreamCenterBaseSettingsFragment() {
         ) { showExtDomainsDialog() })
         if (StreamCenterPlugin.isPerformanceModeEnabled(sharedPref)) {
             root.addView(bodyText(
-                "Modalità Prestazioni attiva: la ricerca dura meno e rispetta il numero di torrent scelto",
+                "Modalità Prestazioni attiva: la ricerca dei torrent si ferma dopo " +
+                    "${TORRENT_PERFORMANCE_TOTAL_TIMEOUT_MS / 1_000} secondi, quindi potresti trovarne meno di quelli scelti",
                 12,
             ).apply {
                 setPadding(dp(6), dp(8), dp(6), 0)
@@ -205,8 +205,8 @@ class StreamCenterTorrentSettingsFragment : StreamCenterBaseSettingsFragment() {
 
         root.addView(torrentSectionLabel("Risultati"))
         root.addView(torrentSettingsRow(
-            title = "Filtri",
-            summary = torrentFiltersSummary(),
+            title = "Filtri e risultati",
+            summary = "Limite, qualità, peso e seeders",
             icon = "🎚️",
             onReset = {
                 sharedPref?.edit {
@@ -260,29 +260,6 @@ class StreamCenterTorrentSettingsFragment : StreamCenterBaseSettingsFragment() {
             onReset = onReset,
             onClick = onClick,
         ).view.also(optionRows::add)
-    }
-
-    private fun compactTorrentSelector(
-        label: String,
-        contentDescription: String,
-        onClick: () -> Unit,
-    ): TextView = TextView(requireContext()).apply {
-        text = "$label  ▾"
-        textSize = 14f
-        typeface = Typeface.DEFAULT_BOLD
-        gravity = Gravity.CENTER
-        setTextColor(Color.parseColor(COLOR_TEXT))
-        this.contentDescription = contentDescription
-        isClickable = true
-        isFocusable = true
-        minimumHeight = dp(44)
-        setPadding(dp(10), dp(6), dp(10), dp(6))
-        background = interactiveBackground(
-            fill = COLOR_CARD_ALT,
-            accent = COLOR_ACCENT,
-            radius = 10,
-        )
-        setOnClickListener { onClick() }
     }
 
     private fun torrentToggleGrid(options: List<TorrentToggleOption>): GridLayout {
@@ -383,241 +360,227 @@ class StreamCenterTorrentSettingsFragment : StreamCenterBaseSettingsFragment() {
     private fun torrentSearchLocationSummary(): String =
         StreamCenterTorrentPreferences.read(sharedPref).containLocation.title
 
-    private fun torrentFiltersSummary(): String {
-        val filters = StreamCenterTorrentPreferences.read(sharedPref)
-        val seed = when {
-            filters.minimumSeeders != null && filters.maximumSeeders != null ->
-                "Seeds ${filters.minimumSeeders}–${filters.maximumSeeders}"
-            filters.minimumSeeders != null -> "Seeds ≥ ${filters.minimumSeeders}"
-            filters.maximumSeeders != null -> "Seeds ≤ ${filters.maximumSeeders}"
-            else -> "Seeds qualsiasi"
+    private fun torrentSegment(label: String, description: String, onClick: () -> Unit): TextView =
+        TextView(requireContext()).apply {
+            text = label
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            maxLines = 1
+            isClickable = true
+            isFocusable = true
+            setPadding(dp(2), 0, dp(2), 0)
+            contentDescription = description
+            setOnClickListener { onClick() }
         }
-        val quality = filters.minimumResolution.takeIf { value -> value > 0 }
-            ?.let { value -> "Qualità ≥ ${value}p" }
-            ?: "Qualità qualsiasi"
-        return listOf("${filters.resultLimit} risultati", seed, quality).joinToString(", ")
+
+    private fun styleTorrentSegment(segment: TextView, selected: Boolean) {
+        segment.isSelected = selected
+        segment.setTextColor(Color.parseColor(if (selected) COLOR_TEXT else COLOR_MUTED))
+        segment.background = interactiveBackground(
+            fill = if (selected) tint(COLOR_ACCENT, "33") else COLOR_INPUT_FILL,
+            accent = COLOR_ACCENT,
+            radius = 10,
+            strokeColor = if (selected) COLOR_ACCENT else COLOR_STROKE,
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            segment.stateDescription = if (selected) "Selezionato" else "Non selezionato"
+        }
+    }
+
+    private fun torrentControlRow(views: List<View>, weights: List<Float>): LinearLayout =
+        LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            views.forEachIndexed { index, view ->
+                val weight = weights.getOrElse(index) { 1f }
+                addView(view.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        if (weight > 0f) 0 else ViewGroup.LayoutParams.WRAP_CONTENT,
+                        dp(40),
+                        weight,
+                    ).apply { if (index > 0) marginStart = dp(6) }
+                })
+            }
+        }
+
+    /** Etichetta piccola sopra il controllo: una sola riga per voce, così tutto sta in una schermata. */
+    private fun torrentFilterField(label: String, control: View, top: Int = 10): LinearLayout =
+        LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = verticalParams(top = top)
+            addView(bodyText(label, 12).apply {
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(2), 0, 0, dp(4))
+            })
+            addView(control)
+        }
+
+    private fun torrentResolutionLabel(value: Int): String = when {
+        value <= 0 -> "Tutte"
+        value >= 2160 -> "4K"
+        else -> "${value}p"
     }
 
     private fun showTorrentFiltersDialog() {
         val ctx = context ?: return
         val filters = StreamCenterTorrentPreferences.read(sharedPref)
-        val content = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), dp(20))
-        }
+        val defaults = StreamCenterTorrentPreferences.read(null)
         var persistIfValid: () -> Unit = {}
-        var sizeUnit = torrentSizeUnitFor(filters.minimumSizeBytes ?: filters.maximumSizeBytes)
-        val minimumSizeInput = input(formatTorrentSizeInput(filters.minimumSizeBytes, sizeUnit), widthDp = 92).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            gravity = Gravity.CENTER
-            hint = "Minima"
-            contentDescription = "Dimensione minima del torrent, ${sizeUnit.label}"
-        }
-        val maximumSizeInput = input(formatTorrentSizeInput(filters.maximumSizeBytes, sizeUnit), widthDp = 92).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            gravity = Gravity.CENTER
-            hint = "Massima"
-            contentDescription = "Dimensione massima del torrent, ${sizeUnit.label}"
-        }
-        lateinit var sizeUnitButton: TextView
-        sizeUnitButton = compactTorrentSelector(
-            label = sizeUnit.label,
-            contentDescription = "Unità di misura: ${sizeUnit.label}",
-        ) {
-            PopupMenu(ctx, sizeUnitButton).apply {
-                TorrentSizeUnit.entries.forEachIndexed { index, unit ->
-                    menu.add(0, index, index, unit.label).apply {
-                        isCheckable = true
-                        isChecked = unit == sizeUnit
-                    }
-                }
-                menu.setGroupCheckable(0, true, true)
-                setOnMenuItemClickListener { item ->
-                    val unit = TorrentSizeUnit.entries.getOrNull(item.itemId)
-                        ?: return@setOnMenuItemClickListener false
-                    val previousUnit = sizeUnit
-                    sizeUnit = unit
-                    minimumSizeInput.setText(
-                        convertTorrentSizeInput(minimumSizeInput.text?.toString(), previousUnit, sizeUnit),
-                    )
-                    maximumSizeInput.setText(
-                        convertTorrentSizeInput(maximumSizeInput.text?.toString(), previousUnit, sizeUnit),
-                    )
-                    minimumSizeInput.contentDescription = "Dimensione minima del torrent, ${sizeUnit.label}"
-                    maximumSizeInput.contentDescription = "Dimensione massima del torrent, ${sizeUnit.label}"
-                    sizeUnitButton.text = "${sizeUnit.label}  ▾"
-                    sizeUnitButton.contentDescription = "Unità di misura: ${sizeUnit.label}"
-                    persistIfValid()
-                    true
-                }
-                show()
-            }
-        }
-        content.addView(LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(titleText("Dimensione", 16, true).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                )
-            })
-            addView(sizeUnitButton.apply {
-                layoutParams = LinearLayout.LayoutParams(dp(88), dp(44)).apply {
-                    marginStart = dp(8)
-                }
-            })
-        })
-        content.addView(LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = verticalParams(top = 8)
-            addView(bodyText("Da", 12).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(28), ViewGroup.LayoutParams.WRAP_CONTENT)
-            })
-            addView(minimumSizeInput.apply {
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            addView(bodyText("a", 12).apply {
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(dp(28), ViewGroup.LayoutParams.WRAP_CONTENT)
-            })
-            addView(maximumSizeInput.apply {
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-        })
-        content.addView(titleText("Seeders", 16, true).apply { layoutParams = verticalParams(top = 14) })
-        val minimumSeedInput = input(filters.minimumSeeders?.toString().orEmpty(), widthDp = 92).apply {
+
+        // Torrent da trovare
+        val resultLimitInput = input(filters.resultLimit.toString()).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             gravity = Gravity.CENTER
-            hint = "Minimi"
-            contentDescription = "Numero minimo di seeders"
-        }
-        val maximumSeedInput = input(filters.maximumSeeders?.toString().orEmpty(), widthDp = 92).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            gravity = Gravity.CENTER
-            hint = "Massimi"
-            contentDescription = "Numero massimo di seeders"
-        }
-        content.addView(LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = verticalParams(top = 8)
-            addView(bodyText("Da", 12).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(28), ViewGroup.LayoutParams.WRAP_CONTENT)
-            })
-            addView(minimumSeedInput.apply {
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            addView(bodyText("a", 12).apply {
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(dp(28), ViewGroup.LayoutParams.WRAP_CONTENT)
-            })
-            addView(maximumSeedInput.apply {
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-        })
-        var selectedMinimumResolution = filters.minimumResolution
-        fun resolutionLabel(value: Int): String = value.takeIf { it > 0 }?.let { "$it p" } ?: "Qualsiasi"
-        lateinit var resolutionButton: TextView
-        resolutionButton = compactTorrentSelector(
-            label = resolutionLabel(selectedMinimumResolution),
-            contentDescription = "Risoluzione minima: ${resolutionLabel(selectedMinimumResolution)}",
-        ) {
-            val options = StreamCenterTorrentPreferences.minimumResolutionOptions
-            PopupMenu(ctx, resolutionButton).apply {
-                options.forEachIndexed { index, resolution ->
-                    menu.add(
-                        0,
-                        index,
-                        index,
-                        resolution.takeIf { it > 0 }?.let { "$it p" } ?: "Qualsiasi",
-                    ).apply {
-                        isCheckable = true
-                        isChecked = resolution == selectedMinimumResolution
-                    }
-                }
-                menu.setGroupCheckable(0, true, true)
-                setOnMenuItemClickListener { item ->
-                    val resolution = options.getOrNull(item.itemId) ?: return@setOnMenuItemClickListener false
-                    selectedMinimumResolution = resolution
-                    resolutionButton.text = "${resolutionLabel(resolution)}  ▾"
-                    resolutionButton.contentDescription = "Risoluzione minima: ${resolutionLabel(resolution)}"
-                    StreamCenterTorrentPreferences.setMinimumResolution(sharedPref, resolution)
-                    true
-                }
-                show()
-            }
-        }
-        content.addView(LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = verticalParams(top = 16)
-            addView(titleText("Risoluzione minima", 16, true).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                )
-            })
-            addView(resolutionButton.apply {
-                layoutParams = LinearLayout.LayoutParams(dp(104), dp(44)).apply {
-                    marginStart = dp(8)
-                }
-            })
-        })
-        val resultLimitInput = input(filters.resultLimit.toString(), widthDp = 64).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            gravity = Gravity.CENTER
-            hint = "Da 1 a 100"
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(4), 0, dp(4), 0)
             this.filters = arrayOf(InputFilter.LengthFilter(3))
             contentDescription = "Numero di torrent da trovare, da 1 a 100"
         }
-        content.addView(LinearLayout(ctx).apply {
+        fun stepResultLimit(direction: Int) {
+            val current = resultLimitInput.text?.toString()?.trim()?.toIntOrNull() ?: defaults.resultLimit
+            val step = if ((direction > 0 && current >= 10) || (direction < 0 && current > 10)) 5 else 1
+            resultLimitInput.setText((current + direction * step).coerceIn(1, 100).toString())
+            resultLimitInput.setSelection(resultLimitInput.text?.length ?: 0)
+        }
+        val limitRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutParams = verticalParams(top = 14)
-            addView(titleText("Torrent da trovare", 16, true))
-            addView(resultLimitInput.apply {
-                layoutParams = LinearLayout.LayoutParams(dp(64), dp(44)).apply {
-                    marginStart = dp(8)
-                }
+            layoutParams = verticalParams(top = 4)
+            addView(titleText("Torrent da trovare", 14, true).apply {
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
-        })
-        content.addView(titleText("Parole da escludere", 16, true).apply {
-            layoutParams = verticalParams(top = 14)
-        })
+            addView(iconButton("−", "Diminuisci", COLOR_ACCENT, size = 40) { stepResultLimit(-1) })
+            addView(resultLimitInput.apply {
+                layoutParams = LinearLayout.LayoutParams(dp(60), dp(40)).apply { marginStart = dp(6) }
+            })
+            addView(iconButton("+", "Aumenta", COLOR_ACCENT, size = 40) { stepResultLimit(1) }.apply {
+                (layoutParams as LinearLayout.LayoutParams).marginStart = dp(6)
+            })
+        }
+
+        // Qualità minima
+        var selectedMinimumResolution = filters.minimumResolution
+        val resolutionOptions = StreamCenterTorrentPreferences.minimumResolutionOptions
+        lateinit var resolutionSegments: List<TextView>
+        fun selectResolution(value: Int) {
+            selectedMinimumResolution = value
+            StreamCenterTorrentPreferences.setMinimumResolution(sharedPref, value)
+            resolutionSegments.forEachIndexed { index, segment ->
+                styleTorrentSegment(segment, resolutionOptions[index] == selectedMinimumResolution)
+            }
+        }
+        resolutionSegments = resolutionOptions.map { value ->
+            torrentSegment(
+                label = torrentResolutionLabel(value),
+                description = if (value > 0) "Qualità minima ${torrentResolutionLabel(value)}" else "Tutte le qualità",
+            ) { selectResolution(value) }
+        }
+        resolutionSegments.forEach { segment ->
+            resetOnLongPress(segment, "Qualità minima") { selectResolution(defaults.minimumResolution) }
+        }
+        selectResolution(selectedMinimumResolution)
+        val qualityField = torrentFilterField(
+            "Qualità minima",
+            torrentControlRow(resolutionSegments, resolutionSegments.map { 1f }),
+        )
+
+        // Dimensione
+        var sizeUnit = torrentSizeUnitFor(filters.minimumSizeBytes ?: filters.maximumSizeBytes)
+        val minimumSizeInput = input(formatTorrentSizeInput(filters.minimumSizeBytes, sizeUnit)).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            gravity = Gravity.CENTER
+            hint = "Min"
+            contentDescription = "Dimensione minima del torrent, ${sizeUnit.label}"
+        }
+        val maximumSizeInput = input(formatTorrentSizeInput(filters.maximumSizeBytes, sizeUnit)).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            gravity = Gravity.CENTER
+            hint = "Max"
+            contentDescription = "Dimensione massima del torrent, ${sizeUnit.label}"
+        }
+        lateinit var unitSegments: List<TextView>
+        fun refreshUnitSegments() {
+            unitSegments.forEachIndexed { index, segment ->
+                styleTorrentSegment(segment, TorrentSizeUnit.entries[index] == sizeUnit)
+            }
+        }
+        unitSegments = TorrentSizeUnit.entries.map { unit ->
+            torrentSegment(unit.label, "Unità di misura: ${unit.label}") {
+                if (unit == sizeUnit) return@torrentSegment
+                val previousUnit = sizeUnit
+                sizeUnit = unit
+                minimumSizeInput.setText(convertTorrentSizeInput(minimumSizeInput.text?.toString(), previousUnit, sizeUnit))
+                maximumSizeInput.setText(convertTorrentSizeInput(maximumSizeInput.text?.toString(), previousUnit, sizeUnit))
+                minimumSizeInput.contentDescription = "Dimensione minima del torrent, ${sizeUnit.label}"
+                maximumSizeInput.contentDescription = "Dimensione massima del torrent, ${sizeUnit.label}"
+                refreshUnitSegments()
+                persistIfValid()
+            }
+        }
+        refreshUnitSegments()
+        val sizeField = torrentFilterField(
+            "Dimensione",
+            torrentControlRow(
+                listOf(minimumSizeInput, bodyText("–", 15).apply { gravity = Gravity.CENTER }, maximumSizeInput) + unitSegments,
+                listOf(1.4f, 0f, 1.4f, 0.8f, 0.8f),
+            ),
+        )
+
+        // Seeders
+        val minimumSeedInput = input(filters.minimumSeeders?.toString().orEmpty()).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            gravity = Gravity.CENTER
+            hint = "Min"
+            contentDescription = "Numero minimo di seeders"
+        }
+        val maximumSeedInput = input(filters.maximumSeeders?.toString().orEmpty()).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            gravity = Gravity.CENTER
+            hint = "Max"
+            contentDescription = "Numero massimo di seeders"
+        }
+        val seedersField = torrentFilterField(
+            "Seeders",
+            torrentControlRow(
+                listOf(minimumSeedInput, bodyText("–", 15).apply { gravity = Gravity.CENTER }, maximumSeedInput),
+                listOf(1f, 0f, 1f),
+            ),
+        )
+
+        // Esclusioni
         val termsInput = input(filters.excludedTerms).apply {
             hint = "sample, trailer, cam"
             this.filters = arrayOf(InputFilter.LengthFilter(500))
-            contentDescription = "Parole o frasi da escludere dai risultati Torrent"
-            layoutParams = verticalParams(top = 8)
-        }
-        content.addView(termsInput)
-        val termsCounter = counterText("0 esclusioni", 12).apply {
-            layoutParams = verticalParams(top = 6)
-        }
-        fun updateTermsCounter() {
-            val count = termsInput.text?.toString().orEmpty()
-                .split(',', ';', '\n')
-                .map(String::trim)
-                .count(String::isNotBlank)
-            termsCounter.text = if (count == 1) "1 esclusione" else "$count esclusioni"
+            contentDescription = "Parole o frasi da escludere dai risultati Torrent, separate da virgola"
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40))
         }
         termsInput.doAfterTextChanged {
             StreamCenterTorrentPreferences.setExcludedTerms(sharedPref, termsInput.text?.toString().orEmpty())
-            updateTermsCounter()
         }
-        updateTermsCounter()
-        content.addView(termsCounter)
-        content.addView(switchRow(
-            title = "Escludi copie cinema",
-            checked = filters.excludeCinemaCopies,
-            defaultChecked = StreamCenterTorrentPreferences.read(null).excludeCinemaCopies,
-            accent = COLOR_ACCENT,
-            topMargin = 12,
+        val termsField = torrentFilterField("Parole da escludere, separate da virgola", termsInput)
+        val cinemaSwitch = styledSwitch(
+            filters.excludeCinemaCopies,
+            COLOR_ACCENT,
+            defaultChecked = defaults.excludeCinemaCopies,
+            resetTitle = "Escludi copie cinema",
         ) { enabled ->
             StreamCenterTorrentPreferences.setExcludeCinemaCopies(sharedPref, enabled)
-        })
+        }
+        val cinemaRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = verticalParams(top = 8)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { cinemaSwitch.toggle() }
+            addView(titleText("Escludi copie cinema (CAM, TS)", 14, true).apply {
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            addView(cinemaSwitch)
+        }
+
         persistIfValid = persist@ {
             val minimumSize = parseTorrentSize(minimumSizeInput.text?.toString(), sizeUnit)
             val maximumSize = parseTorrentSize(maximumSizeInput.text?.toString(), sizeUnit)
@@ -673,7 +636,6 @@ class StreamCenterTorrentSettingsFragment : StreamCenterBaseSettingsFragment() {
         ).forEach { input ->
             input.doAfterTextChanged { persistIfValid() }
         }
-        val defaults = StreamCenterTorrentPreferences.read(null)
         val resetSizes = {
             sharedPref?.edit {
                 remove(StreamCenterTorrentPreferences.MINIMUM_SIZE_BYTES_KEY)
@@ -696,17 +658,34 @@ class StreamCenterTorrentSettingsFragment : StreamCenterBaseSettingsFragment() {
             StreamCenterTorrentPreferences.setResultLimit(sharedPref, defaults.resultLimit)
             resultLimitInput.setText(defaults.resultLimit.toString())
         }
-        resetOnLongPress(resolutionButton, "Risoluzione minima") {
-            selectedMinimumResolution = defaults.minimumResolution
-            StreamCenterTorrentPreferences.setMinimumResolution(sharedPref, selectedMinimumResolution)
-            resolutionButton.text = "${resolutionLabel(selectedMinimumResolution)}  ▾"
-            resolutionButton.contentDescription = "Risoluzione minima: ${resolutionLabel(selectedMinimumResolution)}"
-        }
         resetOnLongPress(termsInput, "Parole da escludere") { termsInput.setText(defaults.excludedTerms) }
-        val scroll = ScrollView(ctx).apply { addView(content) }
+
+        // Tutto in una schermata: su schermi larghi (TV, tablet, orizzontale) due colonne affiancate.
+        val wide = isTvLikeDevice() || resources.configuration.screenWidthDp >= 600
+        val content = LinearLayout(ctx).apply {
+            orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            setPadding(dp(20), dp(4), dp(20), dp(8))
+        }
+        fun column(vararg views: View) = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            views.forEach(::addView)
+        }
+        if (wide) {
+            content.addView(column(limitRow, qualityField, sizeField).apply {
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            content.addView(column(seedersField.apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(4) }, termsField, cinemaRow).apply {
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = dp(20)
+                }
+            })
+        } else {
+            listOf(limitRow, qualityField, sizeField, seedersField, termsField, cinemaRow).forEach(content::addView)
+        }
+
         val dialog = AlertDialog.Builder(ctx)
-            .setCustomTitle(dialogTitle("Filtri e Risultati"))
-            .setView(scroll)
+            .setCustomTitle(dialogTitle("Filtri e risultati"))
+            .setView(content)
             .setNegativeButton("Chiudi", null)
             .create()
         applyDialogBackdrop(dialog, onDismiss = { render() })
@@ -1060,7 +1039,9 @@ class StreamCenterTorrentSettingsFragment : StreamCenterBaseSettingsFragment() {
         return when {
             blocked.isEmpty() -> "Tutti i codec consentiti"
             blocked.size >= StreamCenterTorrentVideoCodec.entries.size -> "Nessun codec consentito"
-            else -> "Esclusi: " + blocked.joinToString(", ") { codec -> codec.displayName }
+            // Names only while they fit on one line; otherwise just how many are excluded.
+            blocked.size <= 2 -> "Esclusi: " + blocked.joinToString(", ") { codec -> codec.displayName.substringAfterLast("/").trim() }
+            else -> "${blocked.size} codec esclusi su ${StreamCenterTorrentVideoCodec.entries.size}"
         }
     }
 

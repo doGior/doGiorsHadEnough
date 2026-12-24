@@ -46,7 +46,7 @@ class StreamCenterCardSettingsFragment : StreamCenterBaseSettingsFragment() {
 
     private fun scoreRow(): View = switchRow(
         title = "Valutazione",
-        summary = "Mostra il voto sulle schede di\nAnime, Serie TV e Film",
+        summary = "Mostra il voto sulle schede",
         checked = StreamCenterPlugin.shouldShowHomeScore(sharedPref),
         defaultChecked = StreamCenterPlugin.shouldShowHomeScore(null),
         accent = COLOR_ACCENT,
@@ -58,7 +58,7 @@ class StreamCenterCardSettingsFragment : StreamCenterBaseSettingsFragment() {
 
     private fun dubStatusRow(): View = switchRow(
         title = "SUB/DUB",
-        summary = "Mostra se l'Anime è SUB, DUB o entrambe le versioni",
+        summary = "Mostra se l'anime è SUB, DUB o entrambi",
         checked = StreamCenterPlugin.shouldShowAnimeHomeDubStatus(sharedPref),
         defaultChecked = StreamCenterPlugin.shouldShowAnimeHomeDubStatus(null),
         accent = COLOR_ACCENT,
@@ -70,7 +70,7 @@ class StreamCenterCardSettingsFragment : StreamCenterBaseSettingsFragment() {
 
     private fun episodeNumberRow(): View = switchRow(
         title = "Numero episodi",
-        summary = "Mostra sulle schede Anime l'ultimo episodio disponibile",
+        summary = "Ultimo episodio uscito sulle schede anime",
         checked = StreamCenterPlugin.shouldShowAnimeHomeEpisodeNumber(sharedPref),
         defaultChecked = StreamCenterPlugin.shouldShowAnimeHomeEpisodeNumber(null),
         accent = COLOR_ACCENT,
@@ -82,7 +82,7 @@ class StreamCenterCardSettingsFragment : StreamCenterBaseSettingsFragment() {
 
     private fun groupVariantsRow(): View = switchRow(
         title = "Unifica SUB e DUB",
-        summary = "Raggruppa le versioni sottotitolata e doppiata in un’unica scheda",
+        summary = "Sottotitolato e doppiato in una scheda",
         checked = StreamCenterPlugin.shouldGroupAnimeVariants(sharedPref),
         defaultChecked = StreamCenterPlugin.shouldGroupAnimeVariants(null),
         accent = COLOR_ACCENT,
@@ -94,7 +94,7 @@ class StreamCenterCardSettingsFragment : StreamCenterBaseSettingsFragment() {
 
     private fun groupSeasonsRow(): View = switchRow(
         title = "Unifica stagioni Anime",
-        summary = "Stagioni e parti nella stessa scheda. Disattiva il tracciamento",
+        summary = "Stagioni in una scheda, senza tracciamento",
         checked = StreamCenterPlugin.shouldGroupAnimeSeasons(sharedPref),
         defaultChecked = false,
         accent = COLOR_ACCENT,

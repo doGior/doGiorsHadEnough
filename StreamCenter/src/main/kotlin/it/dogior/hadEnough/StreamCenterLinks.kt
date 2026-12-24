@@ -24,6 +24,7 @@ import it.dogior.hadEnough.catalog.*
 import it.dogior.hadEnough.extensions.*
 import it.dogior.hadEnough.extractor.*
 import it.dogior.hadEnough.model.*
+import it.dogior.hadEnough.playback.DuplicateSourceFilter
 import it.dogior.hadEnough.playback.StreamingPlaybackLinks
 import it.dogior.hadEnough.remote.StreamCenterRemoteDirectLink
 import it.dogior.hadEnough.playback.PlaybackSource
@@ -208,6 +209,10 @@ internal suspend fun StreamCenter.resolveStreamCenterLinks(
         callback(link)
     }
     fun hasResolvedLink(): Boolean = playbackLinks.size > 0
+    val duplicateFilter = if (InstalledExtensionSources.hidesDuplicates(sharedPref)) {
+        DuplicateSourceFilter { source, link -> playbackLinks.add(source, link) }
+    } else null
+    val foundLinks = ConcurrentHashMap.newKeySet<String>()
     val emittedSubtitleKeys = ConcurrentHashMap.newKeySet<String>()
     val resultCallbackLock = Any()
     fun collectLink(source: PlaybackSource): (ExtractorLink) -> Unit = linkCallback@{ link ->
@@ -219,7 +224,8 @@ internal suspend fun StreamCenter.resolveStreamCenterLinks(
             discovery.skippedForCasting(source.key)
             return@linkCallback
         }
-        if (playbackLinks.add(source, link)) discovery.link(source, link)
+        if (foundLinks.add("${source.key}|${sourceLinkDedupKey(link)}")) discovery.link(source, link)
+        if (duplicateFilter != null) duplicateFilter.add(source, link) else playbackLinks.add(source, link)
     }
     fun sourceTitle(sourceKey: String): String = StreamCenterPlugin.streamingSources
         .firstOrNull { source -> source.key == sourceKey }
@@ -291,6 +297,7 @@ internal suspend fun StreamCenter.resolveStreamCenterLinks(
             return
         }
         val source = PlaybackSource(PlaybackSourceGroup.HTTPS, sourceKey, sourceTitle(sourceKey))
+        duplicateFilter?.expect(source, StreamCenterPlugin.getSourceBaseUrl(sharedPref, sourceKey))
         tasksBySource.getOrPut(sourceKey) { mutableListOf() } +=
             loggedSourceTask(sourceName = source.name) { discovery.track(source) { task() } }
     }
@@ -505,11 +512,11 @@ internal suspend fun StreamCenter.resolveStreamCenterLinks(
         val torrentOnly = isCasting && playbackData.torrent != null && StreamCenterPlugin.isTorrentEnabled(sharedPref)
         CommonActivity.showToast(
             if (unreachableSources.isNotEmpty()) {
-                "Fonti non raggiungibili: ${unreachableSources.joinToString(", ")}. Attiva ${if (isCasting) "un add-on Stremio o un'estensione" else "torrent, un add-on Stremio o un'estensione"} in Impostazioni › Contenuti › Fonti"
+                "Fonti non raggiungibili: ${unreachableSources.joinToString(", ")}. Attiva ${if (isCasting) "un add-on Stremio o un'estensione" else "torrent, un add-on Stremio o un'estensione"} in Impostazioni › Fonti"
             } else if (torrentOnly) {
-                "I torrent non si possono trasmettere: attiva un add-on Stremio o un'estensione in Impostazioni › Contenuti › Fonti"
+                "I torrent non si possono trasmettere: attiva un add-on Stremio o un'estensione in Impostazioni › Fonti"
             } else {
-                "Nessuna fonte attiva: abilitane una in Impostazioni › Contenuti › Fonti"
+                "Nessuna fonte attiva: abilitane una in Impostazioni › Fonti"
             },
             Toast.LENGTH_LONG,
         )
@@ -548,6 +555,7 @@ internal suspend fun StreamCenter.resolveStreamCenterLinks(
                 }
                     ?: false
             }
+            duplicateFilter?.finished(sourceKey)
             if (hasResolvedLink()) {
                 StreamCenterLogger.logTab(
                     tabName = playbackLogTab,
@@ -562,6 +570,7 @@ internal suspend fun StreamCenter.resolveStreamCenterLinks(
                 return true
             }
         }
+        duplicateFilter?.finishedAll()
         val result = directEmitted || hasResolvedLink()
         StreamCenterLogger.logTab(
             tabName = playbackLogTab,
@@ -599,6 +608,7 @@ internal suspend fun StreamCenter.resolveStreamCenterLinks(
                     val sourceLoaded = withTimeoutOrNull(sourceGroupTimeoutMs) {
                         runParallelSourceTasks(tasksBySource[sourceKey].orEmpty())
                     } ?: false
+                    duplicateFilter?.finished(sourceKey)
                     anySourceLoaded || sourceLoaded
                 }
             }
@@ -607,6 +617,7 @@ internal suspend fun StreamCenter.resolveStreamCenterLinks(
         torrentDeferred?.await()
         stremioDeferred?.await()
         extensionDeferred?.await()
+        duplicateFilter?.finishedAll()
         directEmitted || hasResolvedLink()
     }
     StreamCenterLogger.logTab(
@@ -615,6 +626,7 @@ internal suspend fun StreamCenter.resolveStreamCenterLinks(
         metadata = mapOf(
             "esito" to if (result) "link_trovato" else "nessun_link",
             "link_univoci_emessi" to playbackLinks.size,
+            "fonti_doppie_nascoste" to (duplicateFilter?.hidden ?: 0),
             "sottotitoli_univoci_emessi" to emittedSubtitleKeys.size,
         ),
         level = if (result) StreamCenterLogger.Level.INFO else StreamCenterLogger.Level.WARNING,

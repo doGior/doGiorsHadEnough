@@ -12,6 +12,7 @@ import it.dogior.hadEnough.anime.source.AnimeUnityArchiveCatalog
 import it.dogior.hadEnough.catalog.*
 import it.dogior.hadEnough.extensions.*
 import it.dogior.hadEnough.extractor.*
+import it.dogior.hadEnough.mihon.MihonSections
 import it.dogior.hadEnough.model.*
 import it.dogior.hadEnough.remote.StreamCenterRemote
 import it.dogior.hadEnough.remote.StreamCenterRemoteQueue
@@ -349,6 +350,11 @@ internal suspend fun StreamCenter.importedHomePage(page: Int, request: MainPageR
                     hasNext = list != null && response?.hasNext == true
                     horizontal = list?.isHorizontalImages == true
                     list?.list.orEmpty()
+                }
+                StreamCenterHomeImports.MIHON -> {
+                    val (cards, more) = MihonSections.homePage(section, page)
+                    hasNext = more
+                    cards
                 }
                 else -> emptyList()
             }

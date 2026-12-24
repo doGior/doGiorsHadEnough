@@ -9,7 +9,7 @@ internal object StreamCenterLegalNotice {
         Section(
             "Cos'è StreamCenter",
             listOf(
-                "StreamCenter è un'estensione per CloudStream 3. Organizza schede, episodi e liste usando metadati pubblici (TMDB, AniList, MyAnimeList, Kitsu, Simkl) e cerca collegamenti già disponibili su Internet, come farebbe un motore di ricerca.",
+                "StreamCenter è un'estensione per CloudStream 3. Organizza schede, episodi e liste usando metadati pubblici (AniList, MyAnimeList, Kitsu, Simkl e, se inserisci la tua chiave API, TMDB) e cerca collegamenti già disponibili su Internet, come farebbe un motore di ricerca.",
                 "StreamCenter non ha server propri e non ospita, carica, archivia o distribuisce file video.",
                 "StreamCenter non è affiliato a TMDB, AniList, CloudStream o ai siti, add-on ed estensioni di terze parti che usa, né è approvato da loro. Tutti i marchi appartengono ai rispettivi proprietari.",
             ),
@@ -33,7 +33,8 @@ internal object StreamCenterLegalNotice {
         Section(
             "Dati e garanzie",
             listOf(
-                "Impostazioni, cache e liste restano sul dispositivo; la chiave API TMDB non finisce in backup né in sincronizzazioni.",
+                "Impostazioni, cache e log restano su questo dispositivo. Escono solo quando lo decidi tu: con un backup, esportando un log o con Sync tra dispositivi verso un altro dispositivo della tua rete locale.",
+                "La chiave API TMDB non viene mai inclusa nei backup. Sync tra dispositivi la trasferisce solo se scegli «Account collegati e chiave TMDB».",
                 "StreamCenter è fornito così com'è, senza garanzie di funzionamento, disponibilità o idoneità a qualsiasi scopo.",
             ),
         ),

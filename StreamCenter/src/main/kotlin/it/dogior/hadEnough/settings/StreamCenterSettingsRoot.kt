@@ -1,9 +1,6 @@
 package it.dogior.hadEnough.settings
 
 import it.dogior.hadEnough.*
-import it.dogior.hadEnough.catalog.StreamCenterCatalogDefinition
-import it.dogior.hadEnough.catalog.StreamCenterCatalogs
-import it.dogior.hadEnough.stremio.StreamCenterStremioAddon
 import it.dogior.hadEnough.util.StreamCenterVpnGuard
 
 import android.content.Context
@@ -33,17 +30,13 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import com.lagradost.cloudstream3.app
-import com.lagradost.cloudstream3.utils.ImageLoader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -388,7 +381,6 @@ class StreamCenterMenuFragment : StreamCenterSupportSettingsFragment() {
     private var stremioManifestRefreshStarted = false
     private var iconPreloadContainer: FrameLayout? = null
     private var iconPreloadGeneration = 0
-    private val preloadedIconUrls = mutableSetOf<String>()
     private var supportAurora: SettingsAuroraDecoration? = null
     private var publicIpValue: String? = null
     private var publicIpRequestRunning = false
@@ -419,7 +411,28 @@ class StreamCenterMenuFragment : StreamCenterSupportSettingsFragment() {
         }
         mainContent = content
 
-        content.addView(sectionHeading("Contenuti", topMargin = 0))
+        // Menu organizzato per compito: da dove arrivano i contenuti, come appaiono, la rete,
+        // i dati da salvare o spostare, l'assistenza. Il ripristino resta da solo in fondo.
+        content.addView(sectionHeading("Fonti", topMargin = 0))
+        addAdaptiveCardGrid(
+            content,
+            listOf(
+                navigationRow(
+                    title = "Fonti",
+                    summary = sourcesSummary(),
+                    icon = "📡",
+                    onSummaryReady = { sourcesStatus = it },
+                ) {
+                    openScreen(StreamCenterSourcesSettingsFragment(), "StreamCenterSourcesSettings")
+                },
+                navigationRow(
+                    title = "Estensioni opzionali",
+                    summary = "Funzioni extra da installare a parte",
+                    icon = "🧩",
+                ) { openScreen(StreamCenterOptionalExtensionsSettingsFragment(), "StreamCenterOptionalExtensions") },
+            ),
+        )
+        content.addView(sectionHeading("Interfaccia"))
         addAdaptiveCardGrid(
             content,
             listOf(
@@ -446,42 +459,23 @@ class StreamCenterMenuFragment : StreamCenterSupportSettingsFragment() {
                     openScreen(StreamCenterWatchingSettingsFragment(), "StreamCenterWatchingSettings")
                 },
                 navigationRow(
-                    title = "Fonti",
-                    summary = sourcesSummary(),
-                    icon = "📡",
-                    onSummaryReady = { sourcesStatus = it },
-                ) {
-                    openScreen(StreamCenterSourcesSettingsFragment(), "StreamCenterSourcesSettings")
-                },
-            ),
-        )
-        content.addView(sectionHeading("Integrazioni"))
-        content.addView(navigationRow(
-            title = "Estensioni opzionali",
-            summary = "PriSynx, SleepGuard, WatchParty e Wrapped",
-            icon = "🧩",
-        ) { openScreen(StreamCenterOptionalExtensionsSettingsFragment(), "StreamCenterOptionalExtensions") })
-        content.addView(sectionHeading("Dati"))
-        addAdaptiveCardGrid(content, listOf(backupCard(), syncLocaleCard(), cacheCard(), playbackRankingCard(), remoteControlCard()))
-        content.addView(sectionHeading("App"))
-        addAdaptiveCardGrid(
-            content,
-            listOf(
-                navigationRow(
                     title = "Aspetto",
                     summary = interfaceSummary(),
                     icon = "🎨",
                 ) {
                     openScreen(StreamCenterInterfaceSettingsFragment(), "StreamCenterInterfaceSettings")
                 },
-                libassSubtitlesRow(),
-                vpnGuardRow(),
             ),
         )
-        content.addView(sectionHeading("Aiuto"))
-        addAdaptiveCardGrid(content, listOf(logCard(), feedbackCard(), legalCard(), resetCard()))
-
+        content.addView(sectionHeading("Rete"))
+        content.addView(vpnGuardRow())
         content.addView(buildNetworkStatusRow())
+        content.addView(sectionHeading("Dati e dispositivi"))
+        addAdaptiveCardGrid(content, listOf(cacheCard(), backupCard(), syncLocaleCard(), remoteControlCard()))
+        content.addView(sectionHeading("Assistenza"))
+        addAdaptiveCardGrid(content, listOf(feedbackCard(), logCard(), legalCard()))
+        content.addView(sectionHeading("Ripristino"))
+        content.addView(resetCard())
 
         supportAurora = SettingsAuroraDecoration(requireContext()).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -515,7 +509,7 @@ class StreamCenterMenuFragment : StreamCenterSupportSettingsFragment() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(12) }
         }
-        vpnStatus = counterText("VPN spenta", 11).apply {
+        vpnStatus = counterText("VPN spenta", 12).apply {
             text = vpnStatusText(isActive = false)
             gravity = Gravity.START
             layoutParams = LinearLayout.LayoutParams(
@@ -557,7 +551,7 @@ class StreamCenterMenuFragment : StreamCenterSupportSettingsFragment() {
                 )
             }.also(::addView)
         }.also(location::addView)
-        vpnCountryCodeText = counterText("??", 11).apply {
+        vpnCountryCodeText = counterText("??", 12).apply {
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -566,7 +560,7 @@ class StreamCenterMenuFragment : StreamCenterSupportSettingsFragment() {
                 marginStart = dp(4)
             }
         }.also(location::addView)
-        vpnDnsText = counterText("DNS —", 11).apply {
+        vpnDnsText = counterText("DNS —", 12).apply {
             text = vpnDnsStatusText(null)
             gravity = Gravity.END
             maxLines = 1
@@ -617,7 +611,6 @@ class StreamCenterMenuFragment : StreamCenterSupportSettingsFragment() {
 
     override fun onDestroyView() {
         iconPreloadGeneration += 1
-        iconPreloadContainer?.removeAllViews()
         sourcesStatus = null
         homeStatus = null
         mainContent = null
@@ -634,56 +627,13 @@ class StreamCenterMenuFragment : StreamCenterSupportSettingsFragment() {
         vpnCountryFlagPlaceholder = null
         vpnCountryCodeText = null
         vpnDnsText = null
-        preloadedIconUrls.clear()
         super.onDestroyView()
     }
 
     private fun preloadSettingsIcons() {
-        if (!StreamCenterVpnGuard.canUseInternet(sharedPref)) return
-        val container = iconPreloadContainer ?: return
-        val generation = ++iconPreloadGeneration
-        val directIconUrls = (
-            StreamCenterPlugin.getStremioAddons(sharedPref).mapNotNull(StreamCenterStremioAddon::logoUrl) +
-                StreamCenterCatalogs.allCatalogs(sharedPref).mapNotNull(StreamCenterCatalogDefinition::iconUrl) +
-                TELEGRAM_ICON_URL
-            )
-            .filterNot(StreamCenterBundledLogos::covers)
-            .distinct()
-        directIconUrls.forEach { preloadIcon(container, it) }
-        val siteUrls = (
-            listOf(STREMIO_WEBSITE_URL) +
-                StreamCenterCatalogs.allCatalogs(sharedPref)
-                    .filter { it.iconUrl == null && it.stremioAddon == null }
-                    .map(StreamCenterCatalogDefinition::websiteUrl) +
-                StreamCenterPlugin.streamingSources.map { source ->
-                    StreamCenterPlugin.getSourceBaseUrl(sharedPref, source.key)
-                }
-        ).filter(String::isNotBlank).filterNot(StreamCenterBundledLogos::covers).distinct()
-        CoroutineScope(Dispatchers.IO).launch {
-            val resolvedIconUrls = siteUrls.map { siteUrl ->
-                async { StreamCenterSiteIcons.resolve(siteUrl) }
-            }.awaitAll().filterNotNull().distinct()
-            withContext(Dispatchers.Main) {
-                if (
-                    !isAdded ||
-                    generation != iconPreloadGeneration ||
-                    iconPreloadContainer !== container
-                ) {
-                    return@withContext
-                }
-                resolvedIconUrls.forEach { preloadIcon(container, it) }
-            }
-        }
-    }
-
-    private fun preloadIcon(container: FrameLayout, iconUrl: String) {
-        if (!StreamCenterVpnGuard.canUseInternet(sharedPref)) return
-        if (!preloadedIconUrls.add(iconUrl)) return
-        val imageView = ImageView(requireContext()).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(42), dp(42))
-        }
-        container.addView(imageView)
-        ImageLoader.run { imageView.loadImage(iconUrl) }
+        if (iconPreloadContainer == null) return
+        ++iconPreloadGeneration
+        StreamCenterIconStore.preloadAll(sharedPref)
     }
 
     private fun interfaceSummary(): String =

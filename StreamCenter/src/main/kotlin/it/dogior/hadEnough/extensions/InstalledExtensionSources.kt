@@ -43,6 +43,7 @@ internal data class InstalledExtension(
 
 internal object InstalledExtensionSources {
     const val PREF_ENABLED = "installedExtensionSources"
+    const val PREF_HIDE_DUPLICATES = "hideDuplicateSources"
     private val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Anime, TvType.AnimeMovie, TvType.OVA)
 
     fun available(forHome: Boolean = false): List<InstalledExtension> {
@@ -88,6 +89,9 @@ internal object InstalledExtensionSources {
 
     private fun hash(identity: String): String = MessageDigest.getInstance("SHA-256")
         .digest(identity.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
+    fun hidesDuplicates(preferences: SharedPreferences?): Boolean =
+        preferences?.getBoolean(PREF_HIDE_DUPLICATES, true) ?: true
 
     fun enabledKeys(preferences: SharedPreferences?): Set<String> =
         preferences?.getStringSet(PREF_ENABLED, emptySet()).orEmpty().toSet()

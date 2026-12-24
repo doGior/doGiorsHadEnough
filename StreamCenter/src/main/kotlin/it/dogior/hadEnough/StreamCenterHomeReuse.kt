@@ -29,7 +29,8 @@ internal object StreamCenterHomeReuse {
     private val entries = ConcurrentHashMap<Key, Entry>()
     private val banners = ConcurrentHashMap<String, List<String>>()
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key !in runtimeKeys) clear()
+        // Turning a manga page saves the progress: it changes nothing in the Home.
+        if (key !in runtimeKeys && key?.startsWith("manga") != true) clear()
     }
 
     fun install(preferences: SharedPreferences?) {

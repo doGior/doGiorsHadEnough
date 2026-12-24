@@ -1,5 +1,7 @@
 package it.dogior.hadEnough
 
+import android.content.Context
+import android.content.SharedPreferences
 import com.lagradost.cloudstream3.app
 import it.dogior.hadEnough.settings.STREAMING_COMMUNITY_UPDATED_LINK_PAGE
 import it.dogior.hadEnough.util.StreamCenterLogger
@@ -18,6 +20,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.Jsoup
 
 private const val REACHABLE_RECHECK_MS = 6 * 60 * 60 * 1000L
+private const val TRUSTED_LINK_MS = 24 * 60 * 60 * 1000L
+private const val VERIFIED_LINKS_PREFS = "streamcenter_verified_source_links"
 private const val UNREACHABLE_RECHECK_MS = 2 * 60 * 1000L
 private const val CURRENT_DOMAIN_RETRY_DELAY_MS = 1_500L
 private const val DOMAIN_CHECK_WAIT_MS = 8_000L
@@ -41,7 +45,31 @@ internal object StreamCenterSourceDomains {
 
     private fun now() = System.currentTimeMillis()
 
-    fun reset() = synchronized(states) { states.clear() }
+    fun reset() {
+        synchronized(states) { states.clear() }
+        verifiedLinks()?.edit()?.clear()?.apply()
+    }
+
+    // In un file a parte: ogni modifica alle impostazioni svuota le righe della Home tenute in memoria.
+    private fun verifiedLinks(): SharedPreferences? =
+        StreamCenterPlugin.activeContext?.getSharedPreferences(VERIFIED_LINKS_PREFS, Context.MODE_PRIVATE)
+
+    /** Il link ha funzionato nelle ultime ore: si può usare subito, mentre il controllo prosegue a parte. */
+    fun isTrusted(prefKey: String, url: String): Boolean {
+        if (reachability(prefKey) == SourceReachability.UNREACHABLE) return false
+        val (time, verifiedUrl) = verifiedLinks()?.getString(prefKey, null)?.split('|', limit = 2)
+            ?.takeIf { it.size == 2 } ?: return false
+        return verifiedUrl == url && now() - (time.toLongOrNull() ?: 0L) in 0 until TRUSTED_LINK_MS
+    }
+
+    private fun rememberVerified(prefKey: String, url: String, reachability: SourceReachability) {
+        if (StreamCenterPlugin.completeResetInProgress) return
+        when (reachability) {
+            SourceReachability.REACHABLE -> verifiedLinks()?.edit()?.putString(prefKey, "${now()}|$url")?.apply()
+            SourceReachability.UNREACHABLE -> verifiedLinks()?.edit()?.remove(prefKey)?.apply()
+            SourceReachability.UNKNOWN -> Unit
+        }
+    }
 
     fun adoptIfCurrent(prefKey: String, generation: Long, current: String, read: () -> String, write: () -> Unit): Boolean =
         synchronized(states) {
@@ -95,6 +123,7 @@ internal object StreamCenterSourceDomains {
             this.reachability = reachability
             checkedAt = now()
             inFlight = null
+            rememberVerified(prefKey, currentUrl(), reachability)
         }
         Unit
     }
@@ -119,6 +148,7 @@ internal suspend fun StreamCenter.ensureUpdatedSourceDomain(
     prefKey: String,
     force: Boolean = false,
     waitDeadlineAt: Long? = null,
+    trustVerified: Boolean = true,
 ): Boolean {
     val check = StreamCenterSourceDomains.pendingCheck(prefKey, force) { generation ->
         backgroundScope.async {
@@ -131,6 +161,7 @@ internal suspend fun StreamCenter.ensureUpdatedSourceDomain(
             outcome?.changed == true
         }
     } ?: return false
+    if (!force && trustVerified && isSourceLinkTrusted(prefKey)) return false
     val remaining = minOf(
         StreamCenterSourceDomains.remainingWait(prefKey, check),
         waitDeadlineAt?.minus(SystemClock.elapsedRealtime())?.coerceAtLeast(0L) ?: DOMAIN_CHECK_WAIT_MS,
@@ -145,11 +176,31 @@ internal suspend fun StreamCenter.ensureUpdatedSourceDomain(
     } else false
 }
 
+private fun StreamCenter.isSourceLinkTrusted(prefKey: String): Boolean =
+    StreamCenterSourceDomains.isTrusted(prefKey, StreamCenterPlugin.getSourceBaseUrl(sharedPref, prefKey))
+
+/** Ripete la richiesta senza risultato se nel frattempo il controllo ha trovato un nuovo link della fonte. */
+internal suspend fun <T> StreamCenter.retryOnNewSourceDomain(
+    prefKey: String,
+    hasResult: (T) -> Boolean = { it != null },
+    request: suspend () -> T,
+): T {
+    val usedUrl = StreamCenterPlugin.getSourceBaseUrl(sharedPref, prefKey)
+    val first = runCatchingCancellable { request() }
+    if (first.isSuccess && hasResult(first.getOrThrow())) return first.getOrThrow()
+    ensureUpdatedSourceDomain(prefKey, trustVerified = false)
+    return if (StreamCenterPlugin.getSourceBaseUrl(sharedPref, prefKey) != usedUrl) request() else first.getOrThrow()
+}
+
 internal suspend fun <T> StreamCenter.withSourceDomain(prefKey: String, request: suspend () -> T): T {
-    val waitDeadlineAt = SystemClock.elapsedRealtime() + DOMAIN_CHECK_WAIT_MS
+    val trusted = isSourceLinkTrusted(prefKey)
+    var waitDeadlineAt = SystemClock.elapsedRealtime() + DOMAIN_CHECK_WAIT_MS
     ensureUpdatedSourceDomain(prefKey, waitDeadlineAt = waitDeadlineAt)
+    val usedUrl = StreamCenterPlugin.getSourceBaseUrl(sharedPref, prefKey)
     val first = runCatchingCancellable { request() }
     if (first.getOrNull() != null) return first.getOrThrow()
+    if (StreamCenterPlugin.getSourceBaseUrl(sharedPref, prefKey) != usedUrl) return request()
+    if (trusted) waitDeadlineAt = SystemClock.elapsedRealtime() + DOMAIN_CHECK_WAIT_MS
     return if (ensureUpdatedSourceDomain(prefKey, force = true, waitDeadlineAt = waitDeadlineAt)) request() else first.getOrThrow()
 }
 

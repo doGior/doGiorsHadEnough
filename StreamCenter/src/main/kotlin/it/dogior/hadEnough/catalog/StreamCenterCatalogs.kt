@@ -172,7 +172,10 @@ internal object StreamCenterCatalogs {
                     "/tv/top-rated",
                     TvType.TvSeries,
                 ),
-            ),
+            ).map { section ->
+                // Senza chiave API StreamCenter non contatta TMDB: tutte le sezioni del catalogo la richiedono.
+                section.copy(requiresTmdbApiKey = true)
+            },
         ),
         StreamCenterCatalogDefinition(
             key = "myanimelist",

@@ -4,10 +4,10 @@ import android.app.Dialog
 import android.content.Context
 import android.content.DialogInterface
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -183,17 +183,18 @@ class StreamCenterSettings : StreamCenterBaseSettingsFragment() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        backButton = TextView(requireContext()).apply {
+        backButton = SettingsGlyphView(requireContext()).apply {
             text = "‹"
-            textSize = 24f
+            glyphScale = 1f
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 22f)
             gravity = Gravity.CENTER
             includeFontPadding = false
             contentDescription = "Torna indietro"
             isClickable = true
             isFocusable = true
             setTextColor(Color.parseColor(COLOR_ACCENT))
-            background = interactiveBackground(COLOR_CARD, COLOR_ACCENT, 12, strokeColor = COLOR_CARD)
-            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(12) }
+            background = interactiveBackground(COLOR_CARD, COLOR_ACCENT, 14, strokeColor = COLOR_CARD)
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(12) }
             setOnClickListener { pop() }
         }.also(titleRow::addView)
         titleView = titleText("StreamCenter", 22, true, display = true).apply {
@@ -220,7 +221,8 @@ class StreamCenterSettings : StreamCenterBaseSettingsFragment() {
         val searchRow = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(2), dp(6), dp(2))
+            setPadding(dp(14), dp(2), dp(4), dp(2))
+            minimumHeight = dp(48)
             background = solid(COLOR_CARD, 14)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -228,26 +230,27 @@ class StreamCenterSettings : StreamCenterBaseSettingsFragment() {
             ).apply { topMargin = dp(12) }
         }
         searchRow.addView(
-            TextView(requireContext()).apply {
+            SettingsGlyphView(requireContext()).apply {
                 text = "⌕"
-                textSize = 18f
-                includeFontPadding = false
+                glyphScale = 1f
+                setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20f)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 setTextColor(Color.parseColor(COLOR_MUTED))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { marginEnd = dp(9) }
+                ).apply { marginEnd = dp(10) }
             },
         )
         searchField = EditText(requireContext()).apply {
             hint = "Cerca un'impostazione"
             setHintTextColor(Color.parseColor(COLOR_MUTED))
             setTextColor(Color.parseColor(COLOR_TEXT))
-            textSize = 14f
+            textSize = 15f
             setSingleLine(true)
             maxLines = 1
             background = null
-            setPadding(0, dp(11), 0, dp(11))
+            setPadding(0, dp(12), 0, dp(12))
             layoutParams = LinearLayout.LayoutParams(
                 0,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -258,10 +261,10 @@ class StreamCenterSettings : StreamCenterBaseSettingsFragment() {
                 searchRow.background = if (hasFocus) outlined(COLOR_ACCENT, COLOR_CARD, 14) else solid(COLOR_CARD, 14)
             }
         }.also(searchRow::addView)
-        clearButton = TextView(requireContext()).apply {
+        clearButton = SettingsGlyphView(requireContext()).apply {
             text = "✕"
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
+            glyphScale = 1f
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16f)
             gravity = Gravity.CENTER
             includeFontPadding = false
             contentDescription = "Cancella la ricerca"
@@ -275,7 +278,7 @@ class StreamCenterSettings : StreamCenterBaseSettingsFragment() {
                 999,
                 strokeColor = COLOR_TRANSPARENT,
             )
-            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginStart = dp(6) }
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(4) }
             setOnClickListener {
                 clearSearch()
                 searchField?.requestFocus()
@@ -435,9 +438,8 @@ class StreamCenterSettings : StreamCenterBaseSettingsFragment() {
                 },
             )
             addView(
-                bodyText("Prova con il nome della fonte, della sezione o di cosa vuoi cambiare", 12).apply {
+                bodyText("Prova con il nome della fonte, della sezione o di cosa vuoi cambiare", 13).apply {
                     gravity = Gravity.CENTER
-                    alpha = 0.78f
                     setPadding(0, dp(6), 0, 0)
                 },
             )
@@ -463,7 +465,7 @@ class StreamCenterSettings : StreamCenterBaseSettingsFragment() {
                 refreshVisibleSettingsEffects()
             }
         }
-        val trail = bodyText(entry.trail, 11).apply { alpha = 0.72f }
+        val trail = bodyText(entry.trail, 12)
         val arrow = chevron(entry.accent)
         return settingsRow(
             title = entry.title,
@@ -505,6 +507,8 @@ class StreamCenterSettings : StreamCenterBaseSettingsFragment() {
                 push(StreamCenterWatchingSettingsFragment(), "StreamCenterWatchingSettings")
             SettingsScreenId.REMOTE ->
                 push(StreamCenterRemoteSettingsFragment(), "StreamCenterRemoteSettings")
+            SettingsScreenId.MIHON ->
+                push(StreamCenterMihonSettingsFragment(), "StreamCenterMihonSettings")
         }
     }
 

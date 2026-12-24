@@ -30,12 +30,18 @@ internal data class ExtensionPlaybackContext(
     val ids: Map<String, String> = emptyMap(),
 )
 
+private val tmdbAddress = Regex("themoviedb\\.org/(?:movie|tv)/(\\d+)")
+private val tmdbNumber = Regex("^(?:tmdb:)?(?:movie:|tv:)?(\\d+)")
+
+private fun tmdbId(value: String): String? =
+    (tmdbAddress.find(value) ?: tmdbNumber.find(value.trim()))?.groupValues?.get(1)
+
 internal fun LoadResponse.extensionIds(): Map<String, String> = buildMap {
     getAniListId()?.let { put("anilist", it) }
     getMalId()?.let { put("mal", it) }
     getKitsuId()?.let { put("kitsu", it) }
     getImdbId()?.let { put("imdb", it) }
-    getTMDbId()?.let { put("tmdb", it) }
+    getTMDbId()?.let(::tmdbId)?.let { put("tmdb", it) }
 }.filterValues { it.isNotBlank() && it != "null" }
 
 internal fun LoadResponse.attachExtensionPlayback() {
@@ -67,7 +73,7 @@ internal fun LoadResponse.attachExtensionPlayback() {
                 stremio?.malId?.let { put("mal", it.toString()) }
                 stremio?.kitsuId?.let { put("kitsu", it.toString()) }
                 (stremio?.imdbId ?: torrent?.imdbId)?.let { put("imdb", it) }
-                stremio?.tmdbId?.let { put("tmdb", it) }
+                (stremio?.tmdbId ?: playback.tmdbUrl)?.let(::tmdbId)?.let { put("tmdb", it) }
                 putAll(base.ids)
             },
         )

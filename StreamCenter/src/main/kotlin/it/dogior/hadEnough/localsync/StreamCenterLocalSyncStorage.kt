@@ -82,6 +82,11 @@ internal object StreamCenterLocalSyncStorage {
         val includeCloudStream = StreamCenterLocalSyncCategory.CLOUDSTREAM_CONFIG in categories
         val includeLibrary = StreamCenterLocalSyncCategory.LIBRARY in categories
         val includeStreamCenter = StreamCenterLocalSyncCategory.STREAMCENTER_CONFIG in categories
+        val accountValues = if (StreamCenterLocalSyncCategory.ACCOUNTS in categories) {
+            StreamCenterLocalSyncAccounts.values(context)
+        } else {
+            emptyMap()
+        }
         val datastoreValues = if (includeCloudStream) cloudStreamConfigurationValues(datastore.all) else emptyMap()
 
         val settingsValues: Map<String, Any> = if (includeCloudStream) {
@@ -100,7 +105,8 @@ internal object StreamCenterLocalSyncStorage {
         }
         val libraryItemCount = libraryItemCount(libraryValues.keys)
         val progressCount = progressCount(libraryValues.keys)
-        val entryCount = datastoreValues.size + settingsValues.size + libraryValues.size + streamCenterValues.size
+        val entryCount = datastoreValues.size + settingsValues.size + libraryValues.size +
+            streamCenterValues.size + accountValues.size
         val root = JSONObject()
             .put("format", FORMAT)
             .put("version", FORMAT_VERSION)
@@ -113,6 +119,7 @@ internal object StreamCenterLocalSyncStorage {
             .put("settings", encodePreferences(settingsValues))
             .put("library", encodePreferences(libraryValues))
             .put("streamCenter", encodePreferences(streamCenterValues))
+            .put("accounts", encodePreferences(accountValues))
             .put(
                 "stats",
                 JSONObject()
@@ -131,7 +138,7 @@ internal object StreamCenterLocalSyncStorage {
             progressCount = progressCount,
             sourceAccount = account.takeIf { includeLibrary },
             transferDetails = selectiveTransferLogDetails(
-                context, datastoreValues, settingsValues, libraryValues, streamCenterValues,
+                context, datastoreValues, settingsValues, libraryValues, streamCenterValues, accountValues,
             ),
         )
     }
@@ -151,6 +158,7 @@ internal object StreamCenterLocalSyncStorage {
         val settingsValues = decodePreferences(root.getJSONObject("settings"))
         val libraryValues = decodePreferences(root.getJSONObject("library"))
         val streamCenterValues = decodePreferences(root.getJSONObject("streamCenter"))
+        val accountValues = root.optJSONObject("accounts")?.let(::decodePreferences).orEmpty()
         val categories = root.getJSONArray("categories").let { array ->
             buildSet {
                 for (index in 0 until array.length()) {
@@ -171,17 +179,27 @@ internal object StreamCenterLocalSyncStorage {
         require(StreamCenterLocalSyncCategory.STREAMCENTER_CONFIG in categories || streamCenterValues.isEmpty()) {
             "Il contenuto include impostazioni StreamCenter non selezionate."
         }
+        require(StreamCenterLocalSyncCategory.ACCOUNTS in categories || accountValues.isEmpty()) {
+            "Il contenuto include account non selezionati."
+        }
+        require(accountValues.keys.all(StreamCenterLocalSyncAccounts::isValidKey)) {
+            "Gli account ricevuti contengono chiavi non valide."
+        }
         applySelective(context, categories, datastoreValues, settingsValues, libraryValues, streamCenterValues)
+        if (StreamCenterLocalSyncCategory.ACCOUNTS in categories) {
+            StreamCenterLocalSyncAccounts.applyRemote(context, accountValues)
+        }
         return StreamCenterLocalSyncResult(
             type = type,
             sent = false,
-            entryCount = datastoreValues.size + settingsValues.size + libraryValues.size + streamCenterValues.size,
+            entryCount = datastoreValues.size + settingsValues.size + libraryValues.size +
+                streamCenterValues.size + accountValues.size,
             libraryItemCount = libraryItemCount(libraryValues.keys),
             progressCount = progressCount(libraryValues.keys),
             peerName = root.optString("sourceDevice", "Dispositivo remoto"),
             restartRequired = true,
             transferDetails = selectiveTransferLogDetails(
-                context, datastoreValues, settingsValues, libraryValues, streamCenterValues,
+                context, datastoreValues, settingsValues, libraryValues, streamCenterValues, accountValues,
             ),
         )
     }
@@ -268,6 +286,7 @@ internal object StreamCenterLocalSyncStorage {
                         appliedKeys += key
                     }
                     if (appliedKeys.isNotEmpty()) StreamCenterLocalSyncVersionLog.save(appContext, currentLog)
+                    if (appliedKeys.any { it.startsWith("ac|") }) StreamCenterLocalSyncAccounts.refreshCloudStreamAccounts()
                     log.clear()
                     log.putAll(currentLog)
                     appliedKeys
@@ -326,6 +345,7 @@ internal object StreamCenterLocalSyncStorage {
             "libreria" to uniqueKeys.count { it.startsWith("lib|") },
             "CloudStream" to uniqueKeys.count { it.startsWith("ds|") || it.startsWith("st|") },
             "StreamCenter" to uniqueKeys.count { it.startsWith("sc|") },
+            "account" to uniqueKeys.count { it.startsWith("ac|") },
         ).filter { it.second > 0 }
         val removedCount = uniqueKeys.count { values.optJSONObject(it)?.optInt("d", 0) == 1 }
         return buildString {
@@ -347,6 +367,7 @@ internal object StreamCenterLocalSyncStorage {
         settingsValues: Map<String, Any>,
         libraryValues: Map<String, Any>,
         streamCenterValues: Map<String, Any>,
+        accountValues: Map<String, Any>,
     ): String {
         val entries = JSONObject()
         libraryValues.forEach { (key, value) ->
@@ -359,6 +380,7 @@ internal object StreamCenterLocalSyncStorage {
             settingsValues.keys.forEach { add("st|$it") }
             libraryValues.keys.forEach { add("lib|$it") }
             streamCenterValues.keys.forEach { add("sc|$it") }
+            accountValues.keys.forEach { add("ac|$it") }
         }
         return transferLogDetails(context, keys, entries)
     }
@@ -398,6 +420,9 @@ internal object StreamCenterLocalSyncStorage {
             StreamCenterConfigurationStore.snapshot(StreamCenterConfigurationStore.preferences(context))
                 .forEach { (key, value) -> result["sc|$key"] = value }
         }
+        if (StreamCenterLocalSyncCategory.ACCOUNTS in categories) {
+            StreamCenterLocalSyncAccounts.values(context).forEach { (key, value) -> result["ac|$key"] = value }
+        }
         return result
     }
 
@@ -406,6 +431,7 @@ internal object StreamCenterLocalSyncStorage {
             "ds", "st" -> StreamCenterLocalSyncCategory.CLOUDSTREAM_CONFIG
             "lib", "rq" -> StreamCenterLocalSyncCategory.LIBRARY
             "sc" -> StreamCenterLocalSyncCategory.STREAMCENTER_CONFIG
+            "ac" -> StreamCenterLocalSyncCategory.ACCOUNTS
             else -> null
         }
 
@@ -418,6 +444,7 @@ internal object StreamCenterLocalSyncStorage {
             "sc" -> true
             "lib" -> isValidLibraryPayloadKey(relative)
             "rq" -> StreamCenterRemoteQueue.isValidId(relative)
+            "ac" -> StreamCenterLocalSyncAccounts.isValidKey(relative)
             else -> false
         }
     }
@@ -425,6 +452,10 @@ internal object StreamCenterLocalSyncStorage {
     private fun writeMergeEntry(context: Context, key: String, value: Any?) {
         val namespace = key.substringBefore('|', "")
         val relative = key.substringAfter('|', "")
+        if (namespace == "ac") {
+            StreamCenterLocalSyncAccounts.write(context, relative, value)
+            return
+        }
         val preferences = when (namespace) {
             "ds", "lib" -> datastore(context)
             "st" -> settings(context)
@@ -570,7 +601,7 @@ internal object StreamCenterLocalSyncStorage {
         check(editor.commit()) { "Non è stato possibile applicare la configurazione CloudStream." }
     }
 
-    private fun put(editor: SharedPreferences.Editor, key: String, value: Any) {
+    fun put(editor: SharedPreferences.Editor, key: String, value: Any) {
         when (value) {
             is Boolean -> editor.putBoolean(key, value)
             is Int -> editor.putInt(key, value)
@@ -678,6 +709,8 @@ internal object StreamCenterLocalSyncStorage {
         return selected
     }
 
+    fun currentAccount(context: Context): String = currentAccount(datastore(context))
+
     private fun currentAccount(datastore: SharedPreferences): String {
         val raw = datastore.getString(ACCOUNT_INDEX_KEY, null)?.trim()
         return raw?.trim('"')?.toIntOrNull()?.coerceAtLeast(0)?.toString() ?: "0"
@@ -722,7 +755,7 @@ internal object StreamCenterLocalSyncStorage {
         return keys.count { key -> key.substringBefore('/') in setOf("video_pos_dur", "video_watch_state") }
     }
 
-    private fun datastore(context: Context): SharedPreferences =
+    fun datastore(context: Context): SharedPreferences =
         context.getSharedPreferences(DATASTORE_PREFERENCES, Context.MODE_PRIVATE)
 
     private fun settings(context: Context): SharedPreferences =

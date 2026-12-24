@@ -38,7 +38,11 @@ internal object ExtensionMediaMatcher {
         return titleMatches(context, listOfNotNull(response.name, anime?.engName, anime?.japName) + anime?.synonyms.orEmpty())
     }
 
-    fun playbackData(context: ExtensionPlaybackContext, response: LoadResponse): List<String> {
+    /**
+     * [fromCatalogue]: the page belongs to a public catalogue (TMDB, Kitsu...), which lists the episodes once
+     * without separating the audio, so the only list it has is good for both SUB and DUB.
+     */
+    fun playbackData(context: ExtensionPlaybackContext, response: LoadResponse, fromCatalogue: Boolean = false): List<String> {
         return when (response) {
             is MovieLoadResponse -> if (context.isMovie) listOf(response.dataUrl) else emptyList()
             is TvSeriesLoadResponse -> {
@@ -50,7 +54,8 @@ internal object ExtensionMediaMatcher {
                 )?.let { listOf(it.data) }.orEmpty()
             }
             is AnimeLoadResponse -> {
-                val variants = context.dubStatus?.let { listOf(response.episodes[it].orEmpty()) }
+                val variants = context.dubStatus?.takeUnless { fromCatalogue && response.episodes.size == 1 }
+                    ?.let { listOf(response.episodes[it].orEmpty()) }
                     ?: response.episodes.values.toList()
                 variants.mapNotNull { episodes ->
                     if (context.isMovie) {

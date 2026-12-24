@@ -53,6 +53,7 @@ internal object StreamCenterHomeImports {
     const val DATA_PREFIX = "homeimport:"
     const val CATALOG = "catalog"
     const val EXTENSION = "extension"
+    const val MIHON = "mihon"
 
     fun read(prefs: SharedPreferences?): List<StreamCenterHomeImport> {
         val array = runCatching { JSONArray(prefs?.getString(PREF_SECTIONS, "[]") ?: "[]") }
@@ -62,7 +63,7 @@ internal object StreamCenterHomeImports {
             val kind = json.optString("kind")
             val sourceKey = json.optString("sourceKey")
             val sectionKey = json.optString("sectionKey")
-            if (kind !in setOf(CATALOG, EXTENSION) || sourceKey.isBlank() || sectionKey.isBlank()) {
+            if (kind !in setOf(CATALOG, EXTENSION, MIHON) || sourceKey.isBlank() || sectionKey.isBlank()) {
                 return@mapNotNull null
             }
             StreamCenterHomeImport(

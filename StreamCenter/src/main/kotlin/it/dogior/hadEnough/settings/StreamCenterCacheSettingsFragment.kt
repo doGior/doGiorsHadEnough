@@ -117,7 +117,7 @@ class StreamCenterCacheSettingsFragment : StreamCenterBaseSettingsFragment() {
 
         val homeCalendarRow = switchRow(
             title = "Calendario anime",
-            summary = "Salva il calendario della Home per aprirlo subito",
+            summary = "Salva il calendario per aprirlo subito",
             checked = StreamCenterPlugin.isHomeCalendarCacheEnabled(sharedPref),
             defaultChecked = StreamCenterPlugin.isHomeCalendarCacheEnabled(null),
             accent = COLOR_ACCENT,
@@ -144,7 +144,7 @@ class StreamCenterCacheSettingsFragment : StreamCenterBaseSettingsFragment() {
 
         val scoreCacheRow = switchRow(
             title = "Voti in cache",
-            summary = "Ricorda per 7 giorni i voti letti dal sito TMDB",
+            summary = "Ricorda per 7 giorni i voti TMDB",
             checked = StreamCenterPlugin.isTmdbScoreCacheEnabled(sharedPref),
             defaultChecked = StreamCenterPlugin.isTmdbScoreCacheEnabled(null),
             accent = COLOR_ACCENT,
@@ -298,8 +298,11 @@ class StreamCenterCacheSettingsFragment : StreamCenterBaseSettingsFragment() {
         }
     }
 
-    private fun cacheDurationSummary(): String =
-        "Conclusi ${StreamCenterPlugin.mediaCacheCompletedDays(sharedPref)} giorni, in corso fino al prossimo episodio"
+    private fun cacheDurationSummary(): String {
+        val days = StreamCenterPlugin.mediaCacheCompletedDays(sharedPref)
+        val completed = if (days == 1) "1 giorno" else "$days giorni"
+        return "Conclusi: $completed · In corso: al nuovo episodio"
+    }
 
     private fun showDurationDialog(durationLabel: TextView) {
         val ctx = context ?: return

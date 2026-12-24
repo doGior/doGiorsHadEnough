@@ -4,16 +4,8 @@ import com.lagradost.cloudstream3.plugins.Plugin
 import com.lagradost.cloudstream3.plugins.PluginManager
 import java.io.File
 import java.lang.reflect.InvocationTargetException
-import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 
-internal class StreamCenterExtensionSettingsAccess(private val loader: ClassLoader) {
-    constructor(plugin: Plugin) : this(plugin.javaClass.classLoader!!)
-
-    fun singleton(name: String): Any = loader.loadClass(name).getField("INSTANCE").get(null)!!
-
-    fun constant(owner: Any, name: String): Any? = owner.javaClass.getDeclaredField(name)
-        .apply { isAccessible = true }.get(null)
-
+internal class StreamCenterExtensionSettingsAccess {
     fun call(target: Any, name: String, vararg arguments: Any?): Any? {
         val method = (target.javaClass.methods + target.javaClass.declaredMethods).distinct().singleOrNull { candidate ->
             candidate.name == name && candidate.parameterTypes.size == arguments.size &&
@@ -23,19 +15,6 @@ internal class StreamCenterExtensionSettingsAccess(private val loader: ClassLoad
         } ?: error("Impostazione non supportata dalla versione installata: $name")
         return invoke { method.apply { isAccessible = true }.invoke(target, *arguments) }
     }
-
-    fun create(name: String, vararg arguments: Any): Any {
-        val constructor = loader.loadClass(name).declaredConstructors.single { candidate ->
-            candidate.parameterTypes.size == arguments.size &&
-                candidate.parameterTypes.zip(arguments).all { (type, argument) -> type.isInstance(argument) }
-        }
-        return invoke { constructor.apply { isAccessible = true }.newInstance(*arguments) }
-    }
-
-    suspend fun callSuspending(target: Any, name: String, vararg arguments: Any?): Any? =
-        suspendCoroutineUninterceptedOrReturn { continuation ->
-            call(target, name, *arguments, continuation)
-        }
 
     fun watchPartyManager(plugin: Plugin): Any = plugin.javaClass.getDeclaredField("manager")
         .apply { isAccessible = true }.get(plugin)!!

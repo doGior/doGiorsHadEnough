@@ -1,25 +1,11 @@
 package it.dogior.hadEnough
 
 import android.content.SharedPreferences
-import android.util.Base64
 import it.dogior.hadEnough.catalog.StreamCenterSearchFallback
-import it.dogior.hadEnough.tracking.StreamCenterSimklTracking
-import com.lagradost.cloudstream3.Actor
-import com.lagradost.cloudstream3.ActorData
 import com.lagradost.cloudstream3.AnimeLoadResponse
-import com.lagradost.cloudstream3.AnimeSearchResponse
-import com.lagradost.cloudstream3.NextAiring
-import com.lagradost.cloudstream3.DubStatus
 import com.lagradost.cloudstream3.Episode
-import com.lagradost.cloudstream3.HomePageList
 import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.LoadResponse
-import com.lagradost.cloudstream3.LiveStreamLoadResponse
-import com.lagradost.cloudstream3.LiveSearchResponse
-import com.lagradost.cloudstream3.MovieLoadResponse
-import com.lagradost.cloudstream3.MovieSearchResponse
-import com.lagradost.cloudstream3.LoadResponse.Companion.addScore
-import com.lagradost.cloudstream3.LoadResponse.Companion.addTrailer
 import com.lagradost.cloudstream3.LoadResponse.Companion.getAniListId
 import com.lagradost.cloudstream3.LoadResponse.Companion.getMalId
 import com.lagradost.cloudstream3.MainAPI
@@ -28,126 +14,62 @@ import com.lagradost.cloudstream3.ProviderType
 import com.lagradost.cloudstream3.Score
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.SearchResponseList
-import com.lagradost.cloudstream3.SeasonData
-import com.lagradost.cloudstream3.ShowStatus
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.TvType
-import com.lagradost.cloudstream3.TvSeriesLoadResponse
-import com.lagradost.cloudstream3.TvSeriesSearchResponse
 import com.lagradost.cloudstream3.VPNStatus
-import com.lagradost.cloudstream3.addDate
-import com.lagradost.cloudstream3.addDubStatus
-import com.lagradost.cloudstream3.addEpisodes
-import com.lagradost.cloudstream3.addSeasonNames
-import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.mainPageOf
 import com.lagradost.cloudstream3.newAnimeLoadResponse
-import com.lagradost.cloudstream3.newAnimeSearchResponse
-import com.lagradost.cloudstream3.newEpisode
-import com.lagradost.cloudstream3.newHomePageResponse
-import com.lagradost.cloudstream3.newLiveSearchResponse
-import com.lagradost.cloudstream3.newLiveStreamLoadResponse
 import com.lagradost.cloudstream3.newMovieLoadResponse
 import com.lagradost.cloudstream3.newMovieSearchResponse
 import com.lagradost.cloudstream3.newSearchResponseList
 import com.lagradost.cloudstream3.newTvSeriesLoadResponse
 import com.lagradost.cloudstream3.newTvSeriesSearchResponse
-import com.lagradost.cloudstream3.syncproviders.AccountManager
-import com.lagradost.cloudstream3.syncproviders.AuthData
-import com.lagradost.cloudstream3.syncproviders.SyncAPI
 import com.lagradost.cloudstream3.syncproviders.SyncIdName
-import com.lagradost.cloudstream3.ui.SyncWatchType
-import com.lagradost.cloudstream3.utils.AppUtils.parseJson
-import com.lagradost.cloudstream3.utils.AppUtils.toJson
 import com.lagradost.cloudstream3.utils.ExtractorLink
-import com.lagradost.cloudstream3.utils.ExtractorLinkType
-import com.lagradost.cloudstream3.utils.INFER_TYPE
-import com.lagradost.cloudstream3.utils.Qualities
-import com.lagradost.cloudstream3.utils.loadExtractor
-import com.lagradost.cloudstream3.utils.newExtractorLink
 import it.dogior.hadEnough.anime.metadata.AniZipMetadataClient
 import it.dogior.hadEnough.anime.metadata.AniListMetadataClient
-import it.dogior.hadEnough.cache.CachedActor
-import it.dogior.hadEnough.cache.CachedEpisode
-import it.dogior.hadEnough.cache.CachedMediaEntry
-import it.dogior.hadEnough.cache.CachedSearchItem
-import it.dogior.hadEnough.cache.CachedSeason
 import it.dogior.hadEnough.cache.StreamCenterMediaCache
 import it.dogior.hadEnough.anime.metadata.AnimeMetadataHttpClient
-import it.dogior.hadEnough.anime.metadata.AnimeSeasonInfo
 import it.dogior.hadEnough.anime.metadata.AnimeSeriesClient
+import it.dogior.hadEnough.anime.metadata.AnimeSeriesResolution
 import it.dogior.hadEnough.anime.metadata.AnimeSeasonRoutes
 import it.dogior.hadEnough.anime.metadata.AnimeSeasonEpisodeMetadata
 import it.dogior.hadEnough.anime.metadata.groupAnimeSeasons
-import it.dogior.hadEnough.anime.metadata.selectAnimeSeasonEpisode
-import it.dogior.hadEnough.anime.metadata.AnimeDisplayTitles
-import it.dogior.hadEnough.anime.metadata.buildAnimeEpisodes
-import it.dogior.hadEnough.anime.metadata.AnimeJapaneseTitleHints
 import it.dogior.hadEnough.anime.metadata.AnimeJapaneseTitleResolver
 import it.dogior.hadEnough.anime.metadata.KitsuMetadataClient
 import it.dogior.hadEnough.anime.metadata.TmdbAnimeEpisodeMetadataClient
-import it.dogior.hadEnough.anime.metadata.TmdbArtwork
-import it.dogior.hadEnough.anime.metadata.TmdbLogoClient
-import it.dogior.hadEnough.catalog.TmdbSeriesMetadata
-import it.dogior.hadEnough.anime.source.absoluteProviderUrl
-import it.dogior.hadEnough.anime.source.sourceTitleDedupKey
-import it.dogior.hadEnough.anime.source.sourceTitleScore
-import it.dogior.hadEnough.anime.source.cleanAnimeUnityTitle
-import it.dogior.hadEnough.anime.source.displayTitle
 import it.dogior.hadEnough.anime.source.AnimeWorldSourceClient
 import it.dogior.hadEnough.anime.source.AnimeSaturnSourceClient
 import it.dogior.hadEnough.anime.source.AnimeUnitySourceClient
-import it.dogior.hadEnough.cache.nextCalendarDayStartMillis
 import it.dogior.hadEnough.cache.StreamCenterHomeCalendarCache
 import it.dogior.hadEnough.anime.metadata.JikanMetadataClient
 import it.dogior.hadEnough.catalog.*
+import it.dogior.hadEnough.mihon.StreamCenterMihon
 import it.dogior.hadEnough.model.*
 import it.dogior.hadEnough.extractor.*
 import it.dogior.hadEnough.extensions.*
-import it.dogior.hadEnough.playback.PlaybackSourceGroup
-import it.dogior.hadEnough.playback.StreamCenterSourceOrder
 import it.dogior.hadEnough.iptv.StreamCenterIptv
 import it.dogior.hadEnough.serie_movie.StreamingCommunityClient
 import it.dogior.hadEnough.stremio.*
 import it.dogior.hadEnough.torrent.*
 import it.dogior.hadEnough.tracking.*
-import it.dogior.hadEnough.util.cleanMetadataEpisodeTitle
-import it.dogior.hadEnough.util.parseMetadataDate
-import it.dogior.hadEnough.util.parseMetadataRuntime
-import it.dogior.hadEnough.util.runCatchingCancellable
 import it.dogior.hadEnough.util.mapChunkedParallel
-import it.dogior.hadEnough.util.cleanText
-import it.dogior.hadEnough.util.normalizeTrailerUrl
-import it.dogior.hadEnough.util.youtubeTrailerUrl
-import it.dogior.hadEnough.util.cleanTmdbEpisodeDescription
 import it.dogior.hadEnough.util.optNullableInt
 import it.dogior.hadEnough.util.optNullableString
-import it.dogior.hadEnough.util.parseWholeAnimeEpisodeNumber
 import it.dogior.hadEnough.util.StreamCenterLogger
 import it.dogior.hadEnough.util.StreamCenterVpnGuard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.supervisorScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withTimeoutOrNull
-import org.jsoup.Jsoup
-import org.jsoup.nodes.Document
+import kotlinx.coroutines.ensureActive
 import org.jsoup.nodes.Element
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URLDecoder
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
-import java.util.Calendar
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.Locale
@@ -271,7 +193,7 @@ class StreamCenter internal constructor(
         val groupSeasons = StreamCenterPlugin.shouldGroupAnimeSeasons(sharedPref)
         return applyCardLabelPreferences(items.map { item ->
             if (item.apiName == name) AnimeSeasonRoutes.card(item, groupSeasons) else item
-        })
+        }).also { presented -> StreamCenterCardMemory.remember(name, presented) }
     }
     internal val searchTitleAliases = ConcurrentHashMap<String, List<String>>()
     internal val pendingCardProvenance = Collections.synchronizedMap(
@@ -412,6 +334,7 @@ class StreamCenter internal constructor(
         }.let { configuredSections -> mainPageOf(*configuredSections.toTypedArray()) }
 
     private val lazyHome = StreamCenterLazyHome(this)
+    private val lazyResult = StreamCenterLazyResult(this)
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse =
         lazyHome.page(page, request, ::presentedMainPage)
@@ -573,6 +496,30 @@ class StreamCenter internal constructor(
 
     override suspend fun load(url: String): LoadResponse {
         StreamCenterVpnGuard.requireInternetAccess(sharedPref)
+        // The Home banner asks this provider for every card in the Home, manga of the Mihon sections included.
+        if (StreamCenterMihon.handles(url)) return StreamCenterMihon.shared.load(url)
+        return lazyResult.load(url, StreamCenterLoadPrefetch.take(this, url))
+    }
+
+    private val pendingAnimeSeries = ConcurrentHashMap<Pair<Int?, Int?>, Deferred<AnimeSeriesResolution>>()
+
+    /** L'elenco delle stagioni collegate si cerca mentre si caricano le fonti dell'anime aperto, non dopo. */
+    internal fun prefetchAnimeSeries(anilistId: Int?, malId: Int?) {
+        if (!StreamCenterPlugin.shouldGroupAnimeSeasons(sharedPref)) return
+        if (pendingAnimeSeries.size >= MAX_PENDING_ANIME_SERIES) pendingAnimeSeries.clear()
+        pendingAnimeSeries.computeIfAbsent(anilistId to malId) {
+            backgroundScope.async { animeSeriesClient.resolve(anilistId, malId) }
+        }
+    }
+
+    private suspend fun resolveAnimeSeries(anilistId: Int?, malId: Int?): AnimeSeriesResolution {
+        val prepared = pendingAnimeSeries.remove(anilistId to malId)?.let { runCatching { it.await() }.getOrNull() }
+        currentCoroutineContext().ensureActive()
+        return prepared?.takeIf { it.complete } ?: animeSeriesClient.resolve(anilistId, malId)
+    }
+
+    internal suspend fun loadFresh(url: String): LoadResponse {
+        StreamCenterVpnGuard.requireInternetAccess(sharedPref)
         val account = com.lagradost.cloudstream3.utils.DataStoreHelper.currentAccount
         suspend fun finish(response: LoadResponse): LoadResponse {
             if (account != com.lagradost.cloudstream3.utils.DataStoreHelper.currentAccount) {
@@ -580,6 +527,7 @@ class StreamCenter internal constructor(
             }
             catchUp.remember(response)
             StreamCenterUnairedResume.remember(response)
+            response.recommendations?.let { StreamCenterCardMemory.remember(name, it) }
             return response
         }
         val original = if (AnimeSeasonRoutes.isGrouped(url)) {
@@ -598,7 +546,7 @@ class StreamCenter internal constructor(
         rememberTrackingIds(trackingKey, selected, detectedTrackingIds, groupedSeasons = true)
         val anilistId = selected.getAniListId()?.toIntOrNull()?.takeIf { it > 0 }
         val malId = selected.getMalId()?.toIntOrNull()?.takeIf { it > 0 }
-        val series = animeSeriesClient.resolve(anilistId, malId)
+        val series = resolveAnimeSeries(anilistId, malId)
         val entries = series.entries
         val resolvedId = anilistId ?: entries.firstOrNull { malId != null && it.malId == malId }?.id
         val groupedUrl = AnimeSeasonRoutes.wrap(original)
@@ -717,19 +665,23 @@ class StreamCenter internal constructor(
                     "destinazione" to url,
                 ),
             )
-            return minimalLoadResponse(url, route)
+            return minimalLoadResponse(
+                url,
+                route,
+                reason = (error as? it.dogior.hadEnough.tmdb.TmdbApiKeyRequiredException)?.message,
+            )
         }
     }
 
-    internal suspend fun minimalLoadResponse(url: String, route: String): LoadResponse {
+    internal suspend fun minimalLoadResponse(url: String, route: String, reason: String? = null): LoadResponse {
         val title = MINIMAL_LOAD_RESPONSE_TITLE
         return when {
             route in setOf("anime", "anilist", "myanimelist", "kitsu", "simkl") ->
-                newAnimeLoadResponse(title, url, TvType.Anime) {}
+                newAnimeLoadResponse(title, url, TvType.Anime) { plot = reason }
             url.contains("/tv/") ->
-                newTvSeriesLoadResponse(title, url, TvType.TvSeries, emptyList<Episode>()) {}
+                newTvSeriesLoadResponse(title, url, TvType.TvSeries, emptyList<Episode>()) { plot = reason }
             else ->
-                newMovieLoadResponse(title, url, TvType.Movie, dataUrl = "") {}
+                newMovieLoadResponse(title, url, TvType.Movie, dataUrl = "") { plot = reason }
         }
     }
 
@@ -746,7 +698,10 @@ class StreamCenter internal constructor(
         isCasting: Boolean,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit,
-    ): Boolean = resolveStreamCenterLinks(data, isCasting, subtitleCallback, callback)
+    ): Boolean {
+        val playable = StreamCenterPendingResults.resolveMovieData(this, data) ?: return false
+        return resolveStreamCenterLinks(playable, isCasting, subtitleCallback, callback)
+    }
 
     internal fun Int.toDecimalScore(): String {
         return String.format(Locale.US, "%.1f", this / 10.0)
@@ -836,6 +791,7 @@ class StreamCenter internal constructor(
             StreamCenterHomeCalendarCache.clear()
         }
 
+        private const val MAX_PENDING_ANIME_SERIES = 8
         internal const val SC_SEARCH_PAGE_SIZE = 60
         internal const val SEARCH_RELEVANCE_MIN_SCORE = 55
         internal const val SEARCH_ALTERNATIVE_TITLE_QUERY_LIMIT = 3

@@ -27,6 +27,7 @@ internal enum class SettingsScreenId {
     TRACKING_IDS,
     WATCHING,
     REMOTE,
+    MIHON,
 }
 
 internal data class SettingsToggleBinding(
@@ -68,7 +69,7 @@ internal object StreamCenterSettingsIndex {
                     icon = extension.icon, accent = COLOR_ACCENT, screen = SettingsScreenId.OPTIONAL_EXTENSIONS,
                     keywords = "${extension.author} estensione scarica download installa impostazioni ${extension.summary} " +
                         when (extension.key) {
-                            StreamCenterOptionalExtensions.PRISYNX -> "prisync cataloghi provider ordine topx kitsu raiplay torrent"
+                            StreamCenterOptionalExtensions.PRISYNX -> "prisync cataloghi provider ordine fonti home torrent debrid"
                             StreamCenterOptionalExtensions.ITALIAVERSE -> "diegon repository megarepo"
                             StreamCenterOptionalExtensions.SYNCSTREAM -> "sincronizzazione backup google drive github dispositivi continua a guardare"
                             else -> "italiainstreaming diegon"
@@ -134,11 +135,20 @@ internal object StreamCenterSettingsIndex {
         SettingsIndexEntry(
             title = "Riproduzione con un tasto",
             trail = "Fonti › Riproduzione",
-            icon = "🧪",
-            accent = COLOR_EXPERIMENTAL,
+            icon = "▶️",
+            accent = COLOR_ACCENT,
             screen = SettingsScreenId.SOURCES,
             keywords = "avvio automatico migliore fonte link play subito salta elenco affidabile timeout",
             toggle = booleanPref(StreamCenterPlugin.PREF_ONE_TAP_PLAYBACK, false),
+        ),
+        SettingsIndexEntry(
+            title = "Nascondi fonti doppie",
+            trail = "Fonti › Riproduzione",
+            icon = "⧉",
+            accent = COLOR_ACCENT,
+            screen = SettingsScreenId.SOURCES,
+            keywords = "duplicati doppioni ripetute stesso link uguali filtro estensioni prisynx",
+            toggle = booleanPref(InstalledExtensionSources.PREF_HIDE_DUPLICATES, true),
         ),
         SettingsIndexEntry(
             title = "Audio anime preferito",
@@ -149,8 +159,8 @@ internal object StreamCenterSettingsIndex {
             keywords = "dub sub doppiato sottotitolato ita jpn lingua audio ordine link episodio anime",
         ),
         SettingsIndexEntry(
-            title = "Cerca su TMDB se non ci sono risultati",
-            trail = "Fonti › Ricerca",
+            title = "Cerca su TMDB se manca il titolo esatto",
+            trail = "Fonti › TMDB",
             icon = "🔎",
             accent = COLOR_ACCENT,
             screen = SettingsScreenId.SOURCES,
@@ -167,7 +177,7 @@ internal object StreamCenterSettingsIndex {
         ),
         SettingsIndexEntry(
             title = "Estensioni opzionali",
-            trail = "Integrazioni",
+            trail = "Fonti",
             icon = "🧩",
             accent = COLOR_ACCENT,
             screen = SettingsScreenId.OPTIONAL_EXTENSIONS,
@@ -237,7 +247,7 @@ internal object StreamCenterSettingsIndex {
         ),
         SettingsIndexEntry(
             title = "Guardando",
-            trail = "Contenuti",
+            trail = "Interfaccia",
             icon = "▶️",
             accent = COLOR_ACCENT,
             screen = SettingsScreenId.WATCHING,
@@ -253,15 +263,15 @@ internal object StreamCenterSettingsIndex {
         ),
         SettingsIndexEntry(
             title = "Ordine delle sezioni",
-            trail = "Home › Disposizione",
+            trail = "Home",
             icon = "⇅",
             accent = COLOR_ACCENT,
             screen = SettingsScreenId.BASE_CATALOG,
-            keywords = "riordina sposta sezioni righe caroselli disposizione ordinamento libero mescolare tmdb myanimelist kitsu anilist simkl estensioni cloudstream",
+            keywords = "riordina sposta sezioni righe caroselli disposizione ordinamento libero mescolare tmdb myanimelist kitsu anilist simkl estensioni cloudstream mihon manga",
         ),
         SettingsIndexEntry(
             title = "Aggiornamento automatico",
-            trail = "Fonti",
+            trail = "Fonti › Manutenzione",
             icon = "🔄",
             accent = COLOR_ACCENT,
             screen = SettingsScreenId.SOURCES,
@@ -270,7 +280,7 @@ internal object StreamCenterSettingsIndex {
         ),
         SettingsIndexEntry(
             title = "Verifica fonti",
-            trail = "Fonti",
+            trail = "Fonti › Manutenzione",
             icon = "📡",
             accent = COLOR_ACCENT,
             screen = SettingsScreenId.SOURCES,
@@ -314,7 +324,7 @@ internal object StreamCenterSettingsIndex {
             keywords = "italiano ita audio doppiato sub lingua parole chiave",
         ),
         SettingsIndexEntry(
-            title = "Filtri dei torrent",
+            title = "Filtri e risultati dei torrent",
             trail = "Torrent › Risultati",
             icon = "🎚️",
             accent = COLOR_ACCENT,
@@ -336,6 +346,14 @@ internal object StreamCenterSettingsIndex {
             accent = COLOR_STREMIO,
             screen = SettingsScreenId.SOURCES,
             keywords = "torrentio manifest catalogo estensione installa",
+        ),
+        SettingsIndexEntry(
+            title = "Mihon",
+            trail = "Fonti › Altre fonti",
+            icon = "📚",
+            accent = COLOR_MIHON,
+            screen = SettingsScreenId.MIHON,
+            keywords = "manga fumetti manhwa estensioni cataloghi filtri popolari ultimi lettore tachiyomi",
         ),
         SettingsIndexEntry(
             title = "Tema",
@@ -409,17 +427,8 @@ internal object StreamCenterSettingsIndex {
             toggle = booleanPref(StreamCenterPlugin.PREF_VISUAL_EFFECTS_PUBLIC_IP, true),
         ),
         SettingsIndexEntry(
-            title = "Sottotitoli ASS avanzati",
-            trail = "App",
-            icon = "💬",
-            accent = COLOR_ACCENT,
-            screen = SettingsScreenId.ROOT,
-            keywords = "libass ssa anime karaoke font stili typesetting sub mkv",
-            toggle = booleanPref(StreamCenterPlugin.PREF_LIBASS_SUBTITLES, true),
-        ),
-        SettingsIndexEntry(
             title = "Protezione VPN",
-            trail = "App",
+            trail = "Rete",
             icon = "🛡️",
             accent = COLOR_ACCENT,
             screen = SettingsScreenId.ROOT,
@@ -428,7 +437,7 @@ internal object StreamCenterSettingsIndex {
         ),
         SettingsIndexEntry(
             title = StreamCenterLegalNotice.TITLE,
-            trail = "Aiuto",
+            trail = "Assistenza",
             icon = "⚖️",
             accent = COLOR_ACCENT,
             screen = SettingsScreenId.ROOT,
@@ -436,7 +445,7 @@ internal object StreamCenterSettingsIndex {
         ),
         SettingsIndexEntry(
             title = "Backup",
-            trail = "Dati",
+            trail = "Dati e dispositivi",
             icon = "💾",
             accent = COLOR_ACCENT,
             screen = SettingsScreenId.ROOT,
@@ -444,7 +453,7 @@ internal object StreamCenterSettingsIndex {
         ),
         SettingsIndexEntry(
             title = "Sync tra dispositivi",
-            trail = "Dati",
+            trail = "Dati e dispositivi",
             icon = "🔐",
             accent = COLOR_ACCENT,
             screen = SettingsScreenId.ROOT,
@@ -452,7 +461,7 @@ internal object StreamCenterSettingsIndex {
         ),
         SettingsIndexEntry(
             title = "Cache",
-            trail = "Dati",
+            trail = "Dati e dispositivi",
             icon = "⚡",
             accent = COLOR_ACCENT,
             screen = SettingsScreenId.CACHE,
@@ -460,7 +469,7 @@ internal object StreamCenterSettingsIndex {
         ),
         SettingsIndexEntry(
             title = "Telecomando e continuità",
-            trail = "Dati",
+            trail = "Dati e dispositivi",
             icon = "🧪",
             accent = COLOR_EXPERIMENTAL,
             screen = SettingsScreenId.REMOTE,
@@ -469,15 +478,15 @@ internal object StreamCenterSettingsIndex {
         ),
         SettingsIndexEntry(
             title = "Classifica fonti",
-            trail = "Dati",
-            icon = "🧪",
-            accent = COLOR_EXPERIMENTAL,
+            trail = "Fonti › Riproduzione",
+            icon = "🏆",
+            accent = COLOR_ACCENT,
             screen = SettingsScreenId.PLAYBACK_RANKING,
-            keywords = "ranking statistiche prova sperimentale affidabilità avvio buffering blocchi errori qualità host misurazione cancella",
+            keywords = "ranking statistiche classifica affidabilità avvio buffering blocchi errori qualità host misurazione cancella",
         ),
         SettingsIndexEntry(
             title = "Log",
-            trail = "Aiuto",
+            trail = "Assistenza",
             icon = "📋",
             accent = COLOR_ACCENT,
             screen = SettingsScreenId.LOGS,
@@ -534,6 +543,15 @@ internal object StreamCenterSettingsIndex {
             toggle = booleanPref(StreamCenterPlugin.PREF_LAZY_HOME, true),
         ),
         SettingsIndexEntry(
+            title = "Schede progressive",
+            trail = "Home › Caricamento",
+            icon = "🗂",
+            accent = COLOR_ACCENT,
+            screen = SettingsScreenId.HOME,
+            keywords = "lazy schede veloce apertura subito dettagli titolo locandina caricamento progressivo",
+            toggle = booleanPref(StreamCenterPlugin.PREF_LAZY_RESULT, true),
+        ),
+        SettingsIndexEntry(
             title = "Calendario anime in cache",
             trail = "Cache › Calendario Home",
             icon = "📅",
@@ -543,7 +561,7 @@ internal object StreamCenterSettingsIndex {
         ),
         SettingsIndexEntry(
             title = "Invia feedback",
-            trail = "Aiuto",
+            trail = "Assistenza",
             icon = "💬",
             accent = COLOR_ACCENT,
             screen = SettingsScreenId.ROOT,
@@ -551,7 +569,7 @@ internal object StreamCenterSettingsIndex {
         ),
         SettingsIndexEntry(
             title = "Ripristina tutto",
-            trail = "Aiuto",
+            trail = "Ripristino",
             icon = "♻️",
             accent = COLOR_DANGER,
             screen = SettingsScreenId.ROOT,
@@ -571,7 +589,7 @@ internal object StreamCenterSettingsIndex {
             val (title, icon, accent) = meta
             SettingsIndexEntry(
                 title = title,
-                trail = "Home › Sezioni",
+                trail = "Home › Categorie",
                 icon = icon,
                 accent = accent,
                 screen = SettingsScreenId.HOME,
@@ -586,7 +604,7 @@ internal object StreamCenterSettingsIndex {
                 title = source.title,
                 trail = "Fonti",
                 icon = "🌐",
-                accent = if (source.category == "anime") COLOR_ACCENT else COLOR_ACCENT,
+                accent = COLOR_ACCENT,
                 screen = SettingsScreenId.SOURCES,
                 keywords = "fonte sito streaming indirizzo url ${source.category}",
                 toggle = SettingsToggleBinding(

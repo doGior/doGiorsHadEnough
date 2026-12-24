@@ -55,7 +55,7 @@ internal class StreamCenterLocalSyncAutoCoordinator(
             return false
         }
         if (activeWindowCancellation != null) {
-            listener.onEvent(StreamCenterLocalSyncEvent("Sync forzata in attesa", "E' gia' aperta una finestra di sincronizzazione"))
+            listener.onEvent(StreamCenterLocalSyncEvent("Sync forzata in attesa", "È già aperta una finestra di sincronizzazione"))
             return false
         }
         val currentScope = scope ?: CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -262,7 +262,7 @@ internal class StreamCenterLocalSyncAutoCoordinator(
         if (changed > 0) {
             StreamCenterLocalSyncNotifier.notifySync(
                 context = appContext,
-                title = "Sync Locale",
+                title = "Sync tra dispositivi",
                 message = "Sincronizzato con $peerName · ${result.sent} inviate · ${result.received} ricevute",
             )
         }

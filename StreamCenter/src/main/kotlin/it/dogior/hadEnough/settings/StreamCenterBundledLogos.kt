@@ -30,7 +30,18 @@ internal object StreamCenterBundledLogos {
         "vixcloud.cc" to "vixcloud",
         "vixcloud.co" to "vixcloud",
     )
-    private val namedLogos = setOf("prisynx", "sleepguard", "watchparty", "wrapped", "italiaverse", "syncstream")
+
+    /** I siti cambiano spesso dominio: basta che il nome dell'host inizi con una di queste parole. */
+    private val logosByHostName = listOf(
+        "streamingcommunity" to "streamingcommunity",
+        "animeunity" to "animeunity",
+        "animeworld" to "animeworld",
+        "animesaturn" to "animesaturn",
+        "vidxgo" to "vidxgo",
+        "vixsrc" to "vixcloud",
+        "vixcloud" to "vixcloud",
+    )
+    private val namedLogos = setOf("prisynx", "sleepguard", "watchparty", "wrapped", "italiaverse", "syncstream", "stremio", "mihon")
 
     @Volatile
     private var pluginFile: String? = null
@@ -58,9 +69,13 @@ internal object StreamCenterBundledLogos {
         val host = url?.let { runCatching { URI(it.trim()).host }.getOrNull() }
             ?.lowercase(Locale.ROOT)
             ?: return null
-        return logosByDomain.entries.firstOrNull { (domain, _) ->
+        logosByDomain.entries.firstOrNull { (domain, _) ->
             host == domain || host.endsWith(".$domain")
-        }?.value
+        }?.let { return it.value }
+        val labels = host.split('.').filter(String::isNotBlank)
+        return logosByHostName.firstOrNull { (prefix, _) ->
+            labels.dropLast(1).any { label -> label.startsWith(prefix) }
+        }?.second
     }
 
     @Synchronized
@@ -69,7 +84,7 @@ internal object StreamCenterBundledLogos {
         val source = pluginFile?.let(::File)?.takeIf { it.isFile } ?: return emptyMap()
         val logos = runCatching {
             ZipFile(source).use { zip ->
-                (logosByDomain.values + namedLogos).toSet().mapNotNull { name ->
+                (logosByDomain.values + logosByHostName.map { it.second } + namedLogos).toSet().mapNotNull { name ->
                     val entry = zip.getEntry("$ENTRY_ROOT/$name.png") ?: return@mapNotNull null
                     name to zip.getInputStream(entry).use { it.readBytes() }
                 }.toMap()

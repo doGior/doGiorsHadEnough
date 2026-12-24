@@ -132,7 +132,7 @@ class StreamCenterOptionalExtensionSettingsFragment : StreamCenterBaseSettingsFr
                 pluginView(view, plugin, "wp_settings_card")?.setOnClickListener {
                     openScreen(forExtension(StreamCenterOptionalExtensions.WATCH_ADVANCED), "StreamCenterWatchPartyAdvanced")
                 }
-                val access = callbackAccess ?: StreamCenterExtensionSettingsAccess(plugin)
+                val access = callbackAccess ?: StreamCenterExtensionSettingsAccess()
                 val manager = callbackManager ?: access.watchPartyManager(plugin)
                 ownedCallbacks = callbackNames.associateWith { access.call(manager, "get$it") }
                 pluginView(view, plugin, "wp_leave")?.setOnClickListener {
@@ -168,11 +168,12 @@ class StreamCenterOptionalExtensionSettingsFragment : StreamCenterBaseSettingsFr
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         captureWatchPartyCallbacks()
-        return rootContainer().apply {
-            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            content = this
-            render()
-        }
+        val root = rootContainer()
+        content = root
+        render()
+        if (entry.key == StreamCenterOptionalExtensions.PRISYNX) return scroll(root, fixedSubmenuHeight = true)
+        root.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        return root
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -219,13 +220,9 @@ class StreamCenterOptionalExtensionSettingsFragment : StreamCenterBaseSettingsFr
                 if (catalog == null) saveToast("Cataloghi PriSynx non disponibili")
                 else openScreen(StreamCenterBaseCatalogSettingsFragment.forExtension(catalog.key), "StreamCenterPriSynxCatalogs")
             })
-            runCatching { StreamCenterPriSynxPanel.create(requireContext(), plugin) }
-                .onSuccess { panel -> panelHost?.addView(panel, matchParent()) }
-                .onFailure {
-                    root.addView(navigationRow("Impostazioni PriSynx", "Provider, ordine, Home, TopX, Kitsu, RaiPlay e torrent", "⚙️") {
-                        openScreen(StreamCenterPriSynxSettingsFragment(), "StreamCenterPriSynxSettings")
-                    })
-                }
+            root.addView(sectionHeading("Impostazioni"))
+            addExtensionSections(root, plugin)
+            root.addView(sectionHeading("Estensione"))
         }
         if (installed && entry.key != StreamCenterOptionalExtensions.WATCH_ADVANCED) {
             root.addView(settingsRow(
@@ -236,7 +233,28 @@ class StreamCenterOptionalExtensionSettingsFragment : StreamCenterBaseSettingsFr
         root.addView(panelHost)
     }
 
-    private fun matchParent() = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+    /** The sections are asked to the extension every time, so they always match the installed version. */
+    private fun addExtensionSections(root: LinearLayout, plugin: Plugin) {
+        val sections = groupColumn().also(root::addView)
+        fun fill() {
+            if (content !== root) return
+            val window = ExtensionSettingsWindow.open(plugin, requireActivity())
+            val names = runCatching { window?.sections() }.getOrNull().orEmpty()
+            window?.close()
+            names.ifEmpty { listOf(null) }.forEach { name ->
+                sections.addView(navigationRow(
+                    title = name ?: "Impostazioni ${entry.name}", summary = "",
+                    icon = name?.let(::extensionSectionIcon) ?: "⚙️",
+                ) {
+                    openScreen(
+                        StreamCenterExtensionSectionSettingsFragment.forSection(entry.key, name),
+                        "StreamCenterExtensionSection:${entry.key}:${name.orEmpty()}",
+                    )
+                })
+            }
+        }
+        if (requireActivity().window.decorView.isAttachedToWindow) fill() else sections.post { fill() }
+    }
 
     private fun confirmUninstall() {
         if (installing || uninstalling || StreamCenterOptionalExtensions.isInstalling(entry)) return
@@ -333,7 +351,7 @@ class StreamCenterOptionalExtensionSettingsFragment : StreamCenterBaseSettingsFr
                 (plugin.resources?.getIdentifier(it, "id", "it.dogior.hadEnough") ?: 0) != 0
             }) { "Pannello WatchParty non compatibile" }
         }
-        val access = StreamCenterExtensionSettingsAccess(plugin)
+        val access = StreamCenterExtensionSettingsAccess()
         if (entry.key == StreamCenterOptionalExtensions.SYNCSTREAM) access.bindSyncStreamPlugin(plugin)
         if (entry.name == "WatchParty") {
             val manager = access.watchPartyManager(plugin)
@@ -360,7 +378,7 @@ class StreamCenterOptionalExtensionSettingsFragment : StreamCenterBaseSettingsFr
         if (entry.name != "WatchParty" || previousCallbacks.isNotEmpty()) return
         runCatching {
             val plugin = StreamCenterOptionalExtensions.loaded(entry) ?: return
-            val access = StreamCenterExtensionSettingsAccess(plugin)
+            val access = StreamCenterExtensionSettingsAccess()
             val manager = access.watchPartyManager(plugin)
             callbackAccess = access
             callbackManager = manager

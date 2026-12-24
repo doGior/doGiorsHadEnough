@@ -1,5 +1,6 @@
 package it.dogior.hadEnough
 
+import it.dogior.hadEnough.tmdb.StreamCenterTmdbAccess
 import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.LoadResponse.Companion.addScore
@@ -24,8 +25,11 @@ import it.dogior.hadEnough.stremio.*
 import it.dogior.hadEnough.torrent.*
 import it.dogior.hadEnough.tracking.*
 import it.dogior.hadEnough.util.StreamCenterLogger
-import it.dogior.hadEnough.util.optNullableInt
 import it.dogior.hadEnough.util.optNullableString
+import it.dogior.hadEnough.util.runCatchingCancellable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -126,7 +130,7 @@ internal suspend fun StreamCenter.fetchStreamingCommunityRecommendations(
     title: StreamingCommunityTitle,
     limit: Int = 20,
 ): List<SearchResponse> {
-    return runCatching {
+    return runCatchingCancellable {
         streamingCommunityClient.fetchRelatedTitles(title, limit)
             .mapNotNull(this@fetchStreamingCommunityRecommendations::streamingCommunityRelatedResponse)
             .distinctBy { it.url }
@@ -253,13 +257,17 @@ internal suspend fun StreamCenter.loadStreamingCommunityHomeTitle(url: String): 
         year = null,
         seasons = emptyList(),
     )
-    val detail = runCatching { streamingCommunityClient.fetchTitleDetail(baseTitle) }
+    val detail = runCatchingCancellable {
+        retryOnNewSourceDomain(StreamCenterPlugin.PREF_SOURCE_STREAMINGCOMMUNITY) {
+            streamingCommunityClient.fetchTitleDetail(baseTitle)?.takeIf { it !== baseTitle }
+        }
+    }
         .getOrNull()
         ?: baseTitle
-    detail.tmdbId?.let { tmdbId ->
+    detail.tmdbId?.takeIf { StreamCenterTmdbAccess.isEnabled(sharedPref) }?.let { tmdbId ->
         val tmdbPath = if (type == "tv") "tv" else "movie"
         val tmdbUrl = "$mainUrl/$tmdbPath/$tmdbId"
-        runCatching { loadTmdbMedia(tmdbUrl, scHint = detail, cacheable = true) }
+        runCatchingCancellable { loadTmdbMedia(tmdbUrl, scHint = detail, cacheable = true) }
             .getOrNull()
             ?.let { response ->
                 if (cacheEnabled) {
@@ -316,7 +324,7 @@ internal fun StreamCenter.buildStreamingCommunityEpisodes(
         }
 }
 
-internal suspend fun StreamCenter.loadStreamingCommunityOnly(title: StreamingCommunityTitle): LoadResponse {
+internal suspend fun StreamCenter.loadStreamingCommunityOnly(title: StreamingCommunityTitle): LoadResponse = coroutineScope {
     val sourceUrl = "$mainUrl$scHomePath${title.id}-${title.slug}?$scHomeTypeParam=${title.type}"
     val poster = streamingCommunityClient.imageUrl(title.posterFilename)
     val stremioContext = StreamCenterStremioPlaybackContext(
@@ -324,6 +332,19 @@ internal suspend fun StreamCenter.loadStreamingCommunityOnly(title: StreamingCom
         imdbId = title.imdbId,
         tmdbId = title.tmdbId?.toString(),
     )
+    val simklIdDeferred = async(Dispatchers.IO) {
+        resolveSimklId(
+            imdb = title.imdbId,
+            tmdb = title.tmdbId?.toString(),
+            allowedCategories = if (title.type == "tv") setOf("tv") else setOf("movies"),
+        )
+    }
+    val recommendationsDeferred = async(Dispatchers.IO) {
+        if (performanceMode) emptyList() else fetchStreamingCommunityRecommendations(title)
+    }
+    val episodesDeferred = async(Dispatchers.IO) {
+        if (title.type == "tv") streamingCommunityClient.episodePayloads(title) else emptyMap()
+    }
     val tmdbEnglishTitle = resolveTmdbEnglishTitle(
         tmdbId = title.tmdbId?.toString(),
         isMovie = title.type != "tv",
@@ -336,19 +357,11 @@ internal suspend fun StreamCenter.loadStreamingCommunityOnly(title: StreamingCom
         isMovie = title.type != "tv",
         imdbId = title.imdbId,
     )
-    val resolvedSimklId = resolveSimklId(
-        imdb = title.imdbId,
-        tmdb = title.tmdbId?.toString(),
-        allowedCategories = if (title.type == "tv") setOf("tv") else setOf("movies"),
-    )
-    val recommendations = if (!performanceMode) {
-        fetchStreamingCommunityRecommendations(title)
-    } else {
-        emptyList()
-    }
+    val resolvedSimklId = simklIdDeferred.await()
+    val recommendations = recommendationsDeferred.await()
     val response = if (title.type == "tv") {
         val episodes = buildStreamingCommunityEpisodes(
-            streamingCommunityClient.episodePayloads(title),
+            episodesDeferred.await(),
             poster.takeIf { !performanceMode },
             stremioContext,
             torrentContext,
@@ -418,7 +431,7 @@ internal suspend fun StreamCenter.loadStreamingCommunityOnly(title: StreamingCom
             torrentProvenance +
             "StreamCenter (payload di riproduzione)"
         ).distinct()
-    return response.withCardProvenance(
+    response.withCardProvenance(
         defaultSource = "StreamingCommunity",
         fieldSources = mapOf(
             "tipo_contenuto" to listOf("StreamingCommunity", "StreamCenter (conversione tipo)"),

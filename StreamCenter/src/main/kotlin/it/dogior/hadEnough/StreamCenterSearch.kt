@@ -1,6 +1,10 @@
 package it.dogior.hadEnough
 
+import it.dogior.hadEnough.tmdb.StreamCenterTmdbAccess
+import com.lagradost.cloudstream3.AnimeSearchResponse
+import com.lagradost.cloudstream3.MovieSearchResponse
 import com.lagradost.cloudstream3.SearchResponse
+import com.lagradost.cloudstream3.TvSeriesSearchResponse
 import com.lagradost.cloudstream3.TvType
 import it.dogior.hadEnough.StreamCenter.Companion.SEARCH_ALTERNATIVE_TITLE_PENALTY
 import it.dogior.hadEnough.StreamCenter.Companion.SEARCH_RELEVANCE_MIN_SCORE
@@ -117,7 +121,15 @@ internal suspend fun StreamCenter.fetchSearchResults(
             page = page,
             enabled = StreamCenterPlugin.isTmdbSearchFallbackEnabled(sharedPref),
             primary = primarySearch,
-            fallback = { fetchTmdbSearchFallback(query, page) },
+            fallback = { hasPrimaryResults ->
+                fetchTmdbSearchFallback(
+                    query = query,
+                    page = page,
+                    timeoutMs = if (hasPrimaryResults) 6_000L else 12_000L,
+                )
+            },
+            isExactMatch = { response -> isExactSearchMatch(response, query) },
+            isDuplicate = ::isKnownSearchTitle,
         )
     } else primarySearch()
     StreamCenterLogger.logMenu(
@@ -206,21 +218,35 @@ internal suspend fun StreamCenter.fetchPrimarySearchResults(
     }
 }
 
-internal suspend fun StreamCenter.fetchTmdbSearchFallback(query: String, page: Int): Pair<List<SearchResponse>, Boolean> {
+/** Shown before the title of the search results that come from TMDB and not from a source. */
+internal const val TMDB_RESULT_MARK = "* "
+
+private fun SearchResponse.markedAsTmdbResult(): SearchResponse = when (this) {
+    is TvSeriesSearchResponse -> copy(name = TMDB_RESULT_MARK + name)
+    is MovieSearchResponse -> copy(name = TMDB_RESULT_MARK + name)
+    else -> this
+}
+
+internal suspend fun StreamCenter.fetchTmdbSearchFallback(
+    query: String,
+    page: Int,
+    timeoutMs: Long,
+): Pair<List<SearchResponse>, Boolean> {
     val empty = emptyList<SearchResponse>() to false
+    if (!StreamCenterTmdbAccess.isEnabled(sharedPref)) return empty
     StreamCenterLogger.logMenu(
         action = "Ricerca estesa a TMDB",
         metadata = mapOf("query" to query, "pagina" to page, "sezione_ricerca" to searchSection),
     )
     return runCatchingCancellable {
-        withTimeoutOrNull(12_000L) {
+        withTimeoutOrNull(timeoutMs) {
             val wantedType = when (searchSection) {
                 SEARCH_SECTION_MOVIES -> TvType.Movie
                 SEARCH_SECTION_SERIES -> TvType.TvSeries
                 else -> null
             }
             val tmdbPage = tmdbCatalog.search(this@fetchTmdbSearchFallback, query, page, showCardScores, wantedType)
-            tmdbPage.items.distinctBy { it.url } to tmdbPage.hasNext
+            tmdbPage.items.distinctBy { it.url }.map { it.markedAsTmdbResult() } to tmdbPage.hasNext
         } ?: empty
     }.onFailure { error ->
         StreamCenterLogger.logMenuError(
@@ -352,6 +378,29 @@ internal fun StreamCenter.searchResponseScore(response: SearchResponse, query: S
         ?: 0
     return maxOf(mainTitleScore, alternativeTitleScore)
 }
+
+internal fun StreamCenter.searchTitleKeys(response: SearchResponse): Set<String> {
+    val aliases = if (response is AnimeSearchResponse) {
+        // Anime found through AniList have the query itself among their aliases, so those prove nothing.
+        listOfNotNull(response.otherName)
+    } else {
+        searchTitleAliases[response.url].orEmpty()
+    }
+    return (aliases + response.name).map(::sourceTitleDedupKey).toSet()
+}
+
+internal fun StreamCenter.isExactSearchMatch(response: SearchResponse, query: String): Boolean =
+    response.type != TvType.Live && sourceTitleDedupKey(query) in searchTitleKeys(response)
+
+internal fun StreamCenter.isKnownSearchTitle(known: List<SearchResponse>, item: SearchResponse): Boolean {
+    val key = sourceTitleDedupKey(item.name)
+    val isMovie = item.type.isSearchMovie()
+    return known.any { other ->
+        other.type != TvType.Live && other.type.isSearchMovie() == isMovie && key in searchTitleKeys(other)
+    }
+}
+
+private fun TvType?.isSearchMovie(): Boolean = this == TvType.Movie || this == TvType.AnimeMovie
 
 internal fun StreamCenter.registerSearchTitleAliases(url: String, aliases: Collection<String?>) {
     val cleanedAliases = aliases
