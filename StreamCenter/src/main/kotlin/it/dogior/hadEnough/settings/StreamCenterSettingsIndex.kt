@@ -1,5 +1,6 @@
 package it.dogior.hadEnough.settings
 
+import it.dogior.hadEnough.StreamCenter
 import it.dogior.hadEnough.StreamCenterPlugin
 import it.dogior.hadEnough.extensions.InstalledExtensionSources
 import it.dogior.hadEnough.extensions.InstalledExtension
@@ -34,6 +35,7 @@ internal data class SettingsToggleBinding(
     val read: (SharedPreferences?) -> Boolean,
     val write: (SharedPreferences?, Boolean) -> Unit,
     val defaultChecked: Boolean,
+    val onReset: ((SharedPreferences?) -> Unit)? = null,
 )
 
 internal data class SettingsIndexEntry(
@@ -611,6 +613,10 @@ internal object StreamCenterSettingsIndex {
                     read = { prefs -> StreamCenterPlugin.isStreamingSourceEnabled(prefs, source.key) },
                     write = { prefs, value -> prefs?.edit { putBoolean(source.key, value) } },
                     defaultChecked = source.defaultEnabled,
+                    onReset = { prefs ->
+                        StreamCenterPlugin.setSourceBaseUrl(prefs, source.key, "")
+                        StreamCenter.resetSourceDomainChecks()
+                    },
                 ),
             )
         }

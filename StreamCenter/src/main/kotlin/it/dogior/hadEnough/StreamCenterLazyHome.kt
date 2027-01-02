@@ -15,6 +15,7 @@ import com.lagradost.cloudstream3.newHomePageResponse
 import com.lagradost.cloudstream3.ui.home.HomeViewModel
 import com.lagradost.cloudstream3.utils.AppContextUtils.filterHomePageListByFilmQuality
 import it.dogior.hadEnough.catalog.StreamCenterTmdbScores
+import it.dogior.hadEnough.util.Reflect
 import it.dogior.hadEnough.util.runCatchingCancellable
 import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
@@ -63,6 +64,7 @@ internal class StreamCenterLazyHome(private val api: StreamCenter) {
 
     suspend fun page(page: Int, request: MainPageRequest, load: HomeSectionLoader): HomePageResponse {
         startScoreWatcher()
+        if (StreamCenterComposeHome.isInstalled) return composePage(page, request, load)
         val stamp = api.lastHomepageRequest
         if (page == 1) previewFill.ensure(stamp)
         val progressive = StreamCenterPlugin.isLazyHomeEnabled(api.sharedPref) || StreamCenterHomeReuse.hasFirstPages(api)
@@ -84,6 +86,80 @@ internal class StreamCenterLazyHome(private val api: StreamCenter) {
             runCatchingCancellable { pending.await() }.getOrNull()?.let { publish(listOf(title to it)) }
         }
         return emptyRow(title, request)
+    }
+
+    private class ComposeBatch(val home: StreamCenterComposeHome?, parallelSections: Int) {
+        val startedAt = System.currentTimeMillis()
+        val permits = Semaphore(parallelSections)
+        val served = HashSet<MainPageRequest>()
+        var running = 0
+        var lastReturnAt = startedAt
+    }
+
+    private var composeBatch: ComposeBatch? = null
+
+    private suspend fun composePage(page: Int, request: MainPageRequest, load: HomeSectionLoader): HomePageResponse {
+        val section = request.copy(name = api.sectionTitle(request))
+        if (page > 1) {
+            val response = StreamCenterHomeReuse.load(api, page, section) { load(page, section) }.await()
+            val single = response.items.singleOrNull() ?: return response
+            return response.copy(items = listOf(single.copy(name = request.name)))
+        }
+        val home = withContext(Dispatchers.Main) { StreamCenterComposeHome.find(api.name) }
+        val batch = composeBatch(request, home, load)
+        try {
+            val pending = batch.start(section, load)
+            if (home == null || !StreamCenterPlugin.isLazyHomeEnabled(api.sharedPref)) return pending.await()
+            val remaining = batch.startedAt + StreamCenterPlugin.lazyHomeWaitMs(api.sharedPref) - System.currentTimeMillis()
+            if (pending.isCompleted || (remaining > 0 && withTimeoutOrNull(remaining) { pending.join() } != null)) {
+                return pending.await()
+            }
+            val title = rowTitle(section)
+            api.backgroundScope.launch {
+                runCatchingCancellable { pending.await() }.getOrNull()?.let { publish(home, title, it) }
+            }
+            return emptyRow(title, section)
+        } finally {
+            synchronized(this) {
+                batch.running -= 1
+                batch.lastReturnAt = System.currentTimeMillis()
+            }
+        }
+    }
+
+    private fun ComposeBatch.start(section: MainPageRequest, load: HomeSectionLoader): Deferred<HomePageResponse> =
+        StreamCenterHomeReuse.load(api, 1, section) { permits.withPermit { load(1, section) } }
+
+    @Synchronized
+    private fun composeBatch(
+        request: MainPageRequest,
+        home: StreamCenterComposeHome?,
+        load: HomeSectionLoader,
+    ): ComposeBatch {
+        val known = composeBatch?.takeIf { batch ->
+            val sameHome = if (home == null) batch.home == null else home.isSameAs(batch.home)
+            val ongoing = batch.running > 0 || System.currentTimeMillis() - batch.lastReturnAt < COMPOSE_BATCH_GAP_MS
+            sameHome && ongoing && request !in batch.served
+        }
+        val batch = known ?: ComposeBatch(home, StreamCenterPlugin.lazyHomeParallelSections(api.sharedPref)).also { created ->
+            val visible = home?.requestedRows()
+            api.mainPage.filter { visible == null || it.name in visible }.forEach { page ->
+                val row = MainPageRequest(page.name, page.data, page.horizontalImages)
+                if (!StreamCenterHomeReuse.isLocal(row)) created.start(row.copy(name = api.sectionTitle(row)), load)
+            }
+        }
+        batch.served += request
+        batch.running += 1
+        return batch.also { composeBatch = it }
+    }
+
+    private suspend fun publish(home: StreamCenterComposeHome, title: String, response: HomePageResponse) {
+        val context = StreamCenterPlugin.activeContext
+        val lists = response.items.map { context?.filterHomePageListByFilmQuality(it) ?: it }
+        repeat(PUBLISH_ATTEMPTS) {
+            if (home.fillRow(title, lists, response.hasNext) != StreamCenterComposeHome.Fill.NOT_READY) return
+            delay(PUBLISH_RETRY_MS)
+        }
     }
 
     private fun rowTitle(request: MainPageRequest) =
@@ -131,6 +207,10 @@ internal class StreamCenterLazyHome(private val api: StreamCenter) {
 
     private fun applyScores() {
         if (!api.showCardScores) return
+        if (StreamCenterComposeHome.isInstalled) {
+            StreamCenterComposeHome.find(api.name)?.applyScores(StreamCenterTmdbScores::cached)
+            return
+        }
         val viewModel = homeViewModel() ?: return
         val rows = (viewModel.page.value as? Resource.Success)?.value ?: return
         var changed = false
@@ -223,14 +303,16 @@ internal class StreamCenterLazyHome(private val api: StreamCenter) {
     }
 
     private fun homeViewModel(): HomeViewModel? {
+        if (StreamCenterComposeHome.isInstalled) return null
         val activity = CommonActivity.activity as? FragmentActivity ?: return null
         return runCatching { ViewModelProvider(activity)[HomeViewModel::class.java] }.getOrNull()
-            ?.takeIf { it.repo?.api === api }
+            ?.takeIf { Reflect.get(it, "repo")?.let { repo -> Reflect.get(repo, "api") } === api }
     }
 
     private companion object {
         const val PUBLISH_ATTEMPTS = 120
         const val PUBLISH_RETRY_MS = 250L
+        const val COMPOSE_BATCH_GAP_MS = 500L
         const val SCORE_REFRESH_MS = 1_000L
         const val PREVIEW_RETRY_MS = 5_000L
         val shuffledListField by lazy {

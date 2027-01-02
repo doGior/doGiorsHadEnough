@@ -70,6 +70,7 @@ import kotlinx.coroutines.ensureActive
 import org.jsoup.nodes.Element
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Calendar
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.Locale
@@ -321,7 +322,7 @@ class StreamCenter internal constructor(
 
     internal val catchUp = StreamCenterCatchUp
 
-    override val mainPage
+    private val configuredSections: List<Pair<String, String>>
         get() = when {
             catalogDefinition == null -> remoteQueueSection() + StreamCenterPlugin.getConfiguredHomeSections(sharedPref)
                 .map { it.definition.data to it.title }
@@ -331,7 +332,19 @@ class StreamCenter internal constructor(
                 .map { section ->
                     StreamCenterCatalogs.sectionData(catalogDefinition, section) to section.title
                 }
-        }.let { configuredSections -> mainPageOf(*configuredSections.toTypedArray()) }
+        }
+
+    private val sectionTotals = ConcurrentHashMap<String, Int>()
+
+    override val mainPage
+        get() = configuredSections.map { (data, title) ->
+            val total = if (StreamCenterComposeHome.isInstalled) sectionTotals[data] else null
+            data to if (total == null) title
+            else StreamCenterPlugin.resolveHomeTitlePlaceholders(title, Calendar.getInstance(), itemCount = total)
+        }.let { sections -> mainPageOf(*sections.toTypedArray()) }
+
+    internal fun sectionTitle(request: MainPageRequest): String =
+        configuredSections.firstOrNull { (data) -> data == request.data }?.second ?: request.name
 
     private val lazyHome = StreamCenterLazyHome(this)
     private val lazyResult = StreamCenterLazyResult(this)
@@ -341,6 +354,7 @@ class StreamCenter internal constructor(
 
     internal suspend fun presentedMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val response = getUngroupedMainPage(page, request)
+        if (page == 1) sectionTotals[request.data] = response.items.sumOf { it.list.size }
         return response.copy(items = response.items.map { it.copy(list = presentedCards(it.list)) })
     }
 

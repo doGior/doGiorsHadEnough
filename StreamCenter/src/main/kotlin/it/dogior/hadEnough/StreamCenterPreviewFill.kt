@@ -8,6 +8,7 @@ import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.ui.home.HomeViewModel
 import com.lagradost.cloudstream3.utils.DataStoreHelper
+import it.dogior.hadEnough.util.Reflect
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Deferred
@@ -80,7 +81,7 @@ internal class StreamCenterPreviewFill(private val api: StreamCenter) {
 
     @Synchronized
     fun ensure(homeStamp: Long) {
-        if (homeStamp <= 0L) return
+        if (homeStamp <= 0L || StreamCenterComposeHome.isInstalled) return
         if (stamp == homeStamp && job?.isActive == true) return
         job?.cancel()
         stamp = homeStamp
@@ -142,9 +143,10 @@ internal class StreamCenterPreviewFill(private val api: StreamCenter) {
     }
 
     private fun homeViewModel(): HomeViewModel? {
+        if (StreamCenterComposeHome.isInstalled) return null
         val activity = CommonActivity.activity as? FragmentActivity ?: return null
         return runCatching { ViewModelProvider(activity)[HomeViewModel::class.java] }.getOrNull()
-            ?.takeIf { it.repo?.api === api }
+            ?.takeIf { Reflect.get(it, "repo")?.let { repo -> Reflect.get(repo, "api") } === api }
     }
 
     private companion object {

@@ -12,7 +12,6 @@ import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.newAnimeLoadResponse
 import com.lagradost.cloudstream3.newMovieLoadResponse
 import com.lagradost.cloudstream3.newTvSeriesLoadResponse
-import com.lagradost.cloudstream3.ui.APIRepository
 import com.lagradost.cloudstream3.ui.result.ResultViewModel2
 import com.lagradost.cloudstream3.ui.result.getId
 import com.lagradost.cloudstream3.utils.AtomicMutableList
@@ -97,13 +96,22 @@ internal object StreamCenterPendingResults {
 internal object StreamCenterResultBridge {
     private val viewModelClass = ResultViewModel2::class.java
 
+    private val repositoryClass: Class<*>? by lazy { Reflect.type("com.lagradost.cloudstream3.ui.APIRepository") }
+
+    private val savedResponseConstructor by lazy {
+        runCatching {
+            Reflect.type("com.lagradost.cloudstream3.ui.APIRepository\$Companion\$SavedLoadResponse")
+                ?.getConstructor(Long::class.javaPrimitiveType, LoadResponse::class.java, Pair::class.java)
+        }.getOrNull()
+    }
+
     private val postSuccessful: Method? by lazy {
         runCatching {
             viewModelClass.getDeclaredMethod(
                 "postSuccessful",
                 LoadResponse::class.java,
                 Int::class.javaPrimitiveType,
-                APIRepository::class.java,
+                repositoryClass,
                 Boolean::class.javaPrimitiveType,
                 Boolean::class.javaPrimitiveType,
                 Continuation::class.java,
@@ -120,7 +128,7 @@ internal object StreamCenterResultBridge {
     private fun field(name: String) = Reflect.field(viewModelClass, name)
 
     private val repositoryCache by lazy {
-        runCatching { APIRepository::class.java.getDeclaredField("cache").apply { isAccessible = true } }.getOrNull()
+        runCatching { repositoryClass?.getDeclaredField("cache")?.apply { isAccessible = true } }.getOrNull()
     }
 
     /**
@@ -131,16 +139,18 @@ internal object StreamCenterResultBridge {
     fun replaceCached(shown: LoadResponse, full: LoadResponse?) {
         @Suppress("UNCHECKED_CAST")
         val cache = runCatching { repositoryCache?.get(null) }.getOrNull()
-            as? AtomicMutableList<APIRepository.Companion.SavedLoadResponse> ?: return
+            as? AtomicMutableList<Any> ?: return
         runCatching {
             cache.withLock {
-                val index = cache.indexOfFirst { it.response === shown }
+                val index = cache.indexOfFirst { Reflect.call(it, "getResponse") === shown }
                 if (index >= 0) {
                     val saved = cache[index]
                     if (full == null) {
                         cache.removeAt(index)
                     } else {
-                        cache[index] = APIRepository.Companion.SavedLoadResponse(saved.unixTime, full, saved.hash)
+                        savedResponseConstructor
+                            ?.newInstance(Reflect.call(saved, "getUnixTime"), full, Reflect.call(saved, "getHash"))
+                            ?.let { cache[index] = it } ?: cache.removeAt(index)
                     }
                 }
             }
@@ -168,7 +178,7 @@ internal object StreamCenterResultBridge {
         val method = postSuccessful ?: return false
         if (!isShowing(viewModel, shown)) return false
         val id = field("currentId")?.get(viewModel) as? Int ?: return false
-        val repo = viewModel.currentRepo ?: return false
+        val repo = Reflect.call(viewModel, "getCurrentRepo") ?: return false
         val showFillers = field("currentShowFillers")?.getBoolean(viewModel) ?: false
         try {
             suspendCoroutineUninterceptedOrReturn<Any?> { continuation ->

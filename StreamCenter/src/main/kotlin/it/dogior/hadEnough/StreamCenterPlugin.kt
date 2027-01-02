@@ -27,7 +27,6 @@ import it.dogior.hadEnough.util.StreamCenterVpnGuard
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.appcompat.app.AppCompatActivity
 import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
@@ -226,7 +225,7 @@ class StreamCenterPlugin : Plugin() {
         const val DEFAULT_URL_ANIMEUNITY = "https://animeunity.cx"
         const val DEFAULT_URL_ANIMEWORLD = "https://www.animeworld.ac"
         const val DEFAULT_URL_ANIMESATURN = "https://www.animesaturn.net"
-        const val DEFAULT_URL_STREAMINGCOMMUNITY = "https://streamingcommunityz.gratis"
+        const val DEFAULT_URL_STREAMINGCOMMUNITY = "https://streamingcommunityz.software"
         const val DEFAULT_URL_VIXCLOUD = "https://vixcloud.cc"
         const val DEFAULT_URL_VIXSRC = "https://vixsrc.to"
         const val DEFAULT_URL_VIDXGO = "https://v.vidxgo.co"
@@ -2295,9 +2294,9 @@ class StreamCenterPlugin : Plugin() {
         registerVideoClickAction(it.dogior.hadEnough.torrent.StreamCenterTorrentDetailsAction())
 
         openSettings = { ctx ->
-            if (ctx is AppCompatActivity) {
+            ctx.findAppCompatActivity()?.supportFragmentManager?.takeUnless { it.isStateSaved }?.let { manager ->
                 activeSharedPref = sharedPref
-                StreamCenterSettings().show(ctx.supportFragmentManager, "StreamCenterSettings")
+                StreamCenterSettings().show(manager, "StreamCenterSettings")
             }
         }
     }

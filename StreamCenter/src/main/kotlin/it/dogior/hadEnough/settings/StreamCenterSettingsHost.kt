@@ -459,6 +459,7 @@ class StreamCenterSettings : StreamCenterBaseSettingsFragment() {
                 leadingView = entry.installedExtension?.let(::installedExtensionBadge),
                 topMargin = 8,
                 dimWhenOff = false,
+                onReset = toggle.onReset?.let { reset -> { reset(sharedPref) } },
             ) { enabled ->
                 toggle.write(sharedPref, enabled)
                 searchChangedSettings = true

@@ -1204,8 +1204,6 @@ class StreamCenterSourcesSettingsFragment : StreamCenterSupportSettingsFragment(
         val toggle = styledSwitch(
             row.enabled,
             accent,
-            defaultChecked = row.source.defaultEnabled,
-            resetTitle = row.source.title,
         ) { checked ->
             row.enabled = checked
             animateRowEnabledAppearance(views.view, checked)
@@ -1238,6 +1236,12 @@ class StreamCenterSourcesSettingsFragment : StreamCenterSupportSettingsFragment(
                 }
             }
         }
+        val resetSource = {
+            toggle.isChecked = row.source.defaultEnabled
+            restoreDefaultLink(row)
+            refreshSummary()
+        }
+        resetOnLongPress(toggle, row.source.title, resetSource)
         views = settingsRow(
             title = row.source.title,
             summary = sourceSummary(index, row),
@@ -1247,6 +1251,7 @@ class StreamCenterSourcesSettingsFragment : StreamCenterSupportSettingsFragment(
             touchTarget = toggle,
             enabledAppearance = row.enabled,
             logAction = false,
+            onReset = resetSource,
         ) { toggle.toggle() }
         return views.view
     }
@@ -1342,10 +1347,14 @@ class StreamCenterSourcesSettingsFragment : StreamCenterSupportSettingsFragment(
     }
 
     private fun resetSourceLink(row: SourceRowState) {
+        restoreDefaultLink(row)
+        saveToast("Link di ${row.source.title} ripristinato")
+    }
+
+    private fun restoreDefaultLink(row: SourceRowState) {
         StreamCenterPlugin.setSourceBaseUrl(sharedPref, row.source.key, "")
         row.url = StreamCenterPlugin.getSourceBaseUrl(sharedPref, row.source.key)
         StreamCenter.resetSourceDomainChecks()
-        saveToast("Link di ${row.source.title} ripristinato")
     }
 
     private fun loadStreamingCommunityPublishedUrl(

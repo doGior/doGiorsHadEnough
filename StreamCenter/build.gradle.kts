@@ -42,7 +42,7 @@ val buildCompletedAtRome = resolveBuildCompletedAtRome()
 
 val mihonMinSdk = 24
 
-version = 16
+version = 17
 val pluginVersion = version.toString()
 
 cloudstream {

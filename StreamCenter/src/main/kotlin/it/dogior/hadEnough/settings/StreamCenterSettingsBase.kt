@@ -1996,6 +1996,7 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
         fixedHeight: Boolean = false,
         dimWhenOff: Boolean = true,
         bindChecked: ((Boolean) -> Unit) -> Unit = {},
+        onReset: (() -> Unit)? = null,
         onChanged: (Boolean) -> Unit,
     ): LinearLayout {
         lateinit var views: SettingsRowViews
@@ -2034,6 +2035,14 @@ abstract class StreamCenterBaseSettingsFragment : BottomSheetDialogFragment() {
                 suppressChange = false
             }
             if (dimWhenOff) animateRowEnabledAppearance(views.view, value)
+        }
+        if (onReset != null && defaultChecked != null) {
+            val reset = {
+                toggle.isChecked = defaultChecked
+                onReset()
+            }
+            resetOnLongPress(toggle, title, reset)
+            resetOnLongPress(views.view, title, reset)
         }
         return views.view
     }
